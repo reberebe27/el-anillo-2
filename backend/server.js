@@ -3,6 +3,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const cookieParser = require('cookie-parser');
+const { authenticate } = require('./middleware/auth');
 
 const app = express();
 app.use(express.json());
@@ -47,16 +48,11 @@ app.post('/api/login', async (req, res) => {
   return res.json({ message: 'Autenticado' });
 });
 
-// Optional: route para comprobar token (ejemplo de dashboard)
-app.get('/api/me', (req, res) => {
-  const token = req.cookies?.token;
-  if (!token) return res.status(401).json({ error: 'No autenticado' });
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret');
-    return res.json({ user: payload });
-  } catch (err) {
-    return res.status(401).json({ error: 'Token inválido' });
-  }
+// Ruta protegida (SCRUM-13): requiere JWT válido en la cookie "token".
+// El middleware `authenticate` responde 401 si falta o es inválido,
+// y deja el payload decodificado disponible en req.user.
+app.get('/api/me', authenticate, (req, res) => {
+  return res.json({ user: req.user });
 });
 
 // Start server si se ejecuta directamente
