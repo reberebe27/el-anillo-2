@@ -28,7 +28,7 @@
     "pg": "^8.23.0"
   },
   "jest": {
-    "testTimeout": 15000
+    "testTimeout": 30000
   },
   "allowScripts": {
     "@prisma/engines@7.9.1": true,

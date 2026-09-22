@@ -6,6 +6,7 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const { authenticate } = require('./middleware/auth');
 const { requireRole } = require('./middleware/authorize');
+const { requireProjectRole } = require('./middleware/projectAuthorize');
 const { findByEmail, findOrCreateOAuthUser } = require('./store/userStore');
 
 const app = express();
@@ -167,6 +168,33 @@ app.get('/api/auth/google/callback', async (req, res) => {
 app.get('/api/admin/ping', authenticate, requireRole('ADMIN'), (req, res) => {
   return res.json({ message: 'pong', role: req.user.role });
 });
+
+/**
+ * SCRUM-25 — Rutas de ejemplo para autorización por proyecto.
+ * Los endpoints reales de Proyecto (crear/listar/ver) son otra tarjeta;
+ * estas rutas existen solo para poder probar requireProjectRole contra la
+ * base real hasta que esos endpoints lleguen (mismo patrón que se usó con
+ * /api/admin/ping para requireRole en SCRUM-19). Cuando existan los
+ * endpoints reales, van a usar el mismo middleware.
+ */
+app.get(
+  '/api/projects/:projectId/ping',
+  authenticate,
+  requireProjectRole('OWNER', 'EDITOR', 'VIEWER'),
+  (req, res) => {
+    return res.json({ message: 'pong', role: req.projectMembership.role });
+  }
+);
+
+// Acción de ejemplo restringida a OWNER (ej: sería borrar el proyecto).
+app.delete(
+  '/api/projects/:projectId/ping',
+  authenticate,
+  requireProjectRole('OWNER'),
+  (req, res) => {
+    return res.json({ message: 'acción de solo-OWNER ejecutada (simulada)' });
+  }
+);
 
 // Start server si se ejecuta directamente
 if (require.main === module) {
