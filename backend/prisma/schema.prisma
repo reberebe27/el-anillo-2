@@ -17,6 +17,17 @@ enum AuthProvider {
   GITHUB
 }
 
+enum ProjectRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum MembershipStatus {
+  PENDING
+  ACCEPTED
+}
+
 model User {
   id            String       @id @default(uuid())
   email         String       @unique
@@ -34,6 +45,57 @@ model User {
   updatedAt     DateTime     @updatedAt
   lastLoginAt   DateTime?
 
+  createdProjects Project[]       @relation("ProjectCreator")
+  memberships     ProjectMember[]
+
   @@index([email])
   @@map("users")
+}
+
+// SCRUM-22 — Modelo de datos Proyecto + relación con usuarios.
+// El dueño de un proyecto NO se guarda en un campo aparte: al crearlo queda
+// como fila en `project_members` con role=OWNER, status=ACCEPTED. Así los
+// permisos siempre se consultan en un solo lugar (project_members), y
+// `createdById` acá solo sirve como dato de auditoría (quién lo creó
+// originalmente), no como fuente de permisos.
+model Project {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+
+  createdById String
+  createdBy   User     @relation("ProjectCreator", fields: [createdById], references: [id])
+
+  members     ProjectMember[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdById])
+  @@map("projects")
+}
+
+// Relación N:N entre User y Project, con rol y estado de la invitación.
+// Un mismo usuario no puede tener dos filas para el mismo proyecto
+// (constraint @@unique) — así el endpoint de invitar (SCRUM-24) puede
+// detectar "ya es miembro" con un simple findUnique y responder 409.
+model ProjectMember {
+  id        String           @id @default(uuid())
+
+  projectId String
+  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  role      ProjectRole
+  status    MembershipStatus @default(PENDING)
+
+  invitedAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@index([userId])
+  @@map("project_members")
 }

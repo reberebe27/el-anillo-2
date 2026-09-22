@@ -7,6 +7,11 @@ export default defineConfig({
     path: 'prisma/migrations',
   },
   datasource: {
+    // DATABASE_URL: conexión pooled (Supabase pooler) — la usa la app en runtime.
     url: env('DATABASE_URL'),
+    // DIRECT_DATABASE_URL: conexión directa a Postgres (sin pooler) — la
+    // necesita Prisma Migrate para aplicar cambios de esquema. Ver
+    // backend/.agents/skills/prisma-upgrade-v7/references/prisma-config.md
+    directUrl: env('DIRECT_DATABASE_URL'),
   },
 });
