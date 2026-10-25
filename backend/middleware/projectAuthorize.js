@@ -1,10 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
-const { PrismaPg } = require('@prisma/adapter-pg');
-
-// Prisma 7 requiere un driver adapter explícito (mismo patrón que en los
-// tests de modelo de SCRUM-22): ya no basta con `new PrismaClient()`.
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-const prisma = new PrismaClient({ adapter });
+// Cliente Prisma compartido (lib/prisma.js), con el driver adapter de Prisma 7.
+const prisma = require('../lib/prisma');
 
 /**
  * SCRUM-25 — Autorización por proyecto.

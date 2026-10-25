@@ -1,12 +1,17 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "Backend para el proyecto - login endpoint",
+  "description": "Backend de Ideator — API REST (auth, proyectos, motor de IA por etapas)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "dev": "node --watch server.js",
     "test": "jest --runInBand",
-    "postinstall": "prisma generate"
+    "test:unit": "jest --runInBand --testPathPattern unit",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "postinstall": "prisma generate",
+    "ai:check": "node scripts/ai-check.js"
   },
   "keywords": [],
   "author": "",
@@ -28,7 +33,16 @@
     "pg": "^8.23.0"
   },
   "jest": {
-    "testTimeout": 30000
+    "testTimeout": 30000,
+    "globalSetup": "./__tests__/helpers/globalSetup.js",
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/__tests__/helpers/"
+    ],
+    "setupFilesAfterEnv": [
+      "./__tests__/helpers/setup.js"
+    ],
+    "forceExit": true
   },
   "allowScripts": {
     "@prisma/engines@7.9.1": true,

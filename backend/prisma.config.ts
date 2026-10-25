@@ -5,6 +5,8 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
+    // `npx prisma db seed` → crea los usuarios demo (test@example.com, admin@example.com)
+    seed: 'node prisma/seed.js',
   },
   datasource: {
     // DATABASE_URL: conexión pooled (Supabase pooler) — la usa la app en runtime.

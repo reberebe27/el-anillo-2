@@ -1,36 +1,36 @@
 const bcrypt = require('bcryptjs');
+const prisma = require('../lib/prisma');
 
 /**
- * Store de usuarios en memoria (temporal, mientras se resuelve la conexión a
- * Supabase). Misma forma de datos que el modelo Prisma `User` (email, name,
- * role, authProvider, providerId) para que migrar a la BD real después sea
- * solo cambiar estas funciones, sin tocar las rutas que las usan.
+ * Store de usuarios sobre la BD real (tabla `users` vía Prisma).
+ * Reemplaza al store en memoria que se usó mientras no funcionaba la
+ * conexión a Supabase. Mantiene los mismos nombres de funciones para que las
+ * rutas no cambien; la única diferencia es que ahora todas son async.
  */
-let nextId = 3; // 1 y 2 los usan los usuarios demo de abajo
 
-const users = [
-  {
-    id: 1,
-    email: 'test@example.com',
-    name: 'Usuario Demo',
-    passwordHash: bcrypt.hashSync('password123', 8),
-    role: 'USER',
-    authProvider: 'LOCAL',
-    providerId: null,
-  },
-  {
-    id: 2,
-    email: 'admin@example.com',
-    name: 'Admin Demo',
-    passwordHash: bcrypt.hashSync('adminpass123', 8),
-    role: 'ADMIN',
-    authProvider: 'LOCAL',
-    providerId: null,
-  },
-];
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
 
-function findByEmail(email) {
-  return users.find((u) => u.email === email);
+async function findByEmail(email) {
+  return prisma.user.findUnique({ where: { email: normalizeEmail(email) } });
+}
+
+async function findById(id) {
+  return prisma.user.findUnique({ where: { id } });
+}
+
+/** Crea un usuario con login local (email + contraseña). */
+async function createLocalUser({ email, password, name }) {
+  const passwordHash = await bcrypt.hash(password, 10);
+  return prisma.user.create({
+    data: {
+      email: normalizeEmail(email),
+      name: name || normalizeEmail(email),
+      passwordHash,
+      authProvider: 'LOCAL',
+    },
+  });
 }
 
 /**
@@ -39,28 +39,33 @@ function findByEmail(email) {
  * rol USER por defecto. Así un mismo email puede entrar por login local o
  * por SSO y es la misma cuenta.
  */
-function findOrCreateOAuthUser({ email, name, provider, providerId }) {
-  let user = findByEmail(email);
+async function findOrCreateOAuthUser({ email, name, provider, providerId }) {
+  const user = await findByEmail(email);
 
   if (user) {
     if (user.authProvider === 'LOCAL' && !user.providerId) {
-      user.authProvider = provider;
-      user.providerId = providerId;
+      return prisma.user.update({
+        where: { id: user.id },
+        data: { authProvider: provider, providerId, emailVerified: true },
+      });
     }
     return user;
   }
 
-  user = {
-    id: nextId++,
-    email,
-    name: name || email,
-    passwordHash: null,
-    role: 'USER',
-    authProvider: provider,
-    providerId,
-  };
-  users.push(user);
-  return user;
+  return prisma.user.create({
+    data: {
+      email: normalizeEmail(email),
+      name: name || normalizeEmail(email),
+      passwordHash: null,
+      authProvider: provider,
+      providerId,
+      emailVerified: true,
+    },
+  });
 }
 
-module.exports = { users, findByEmail, findOrCreateOAuthUser };
+async function touchLastLogin(id) {
+  return prisma.user.update({ where: { id }, data: { lastLoginAt: new Date() } }).catch(() => null);
+}
+
+module.exports = { findByEmail, findById, createLocalUser, findOrCreateOAuthUser, touchLastLogin, normalizeEmail };

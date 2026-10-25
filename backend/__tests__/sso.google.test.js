@@ -17,6 +17,15 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+afterAll(async () => {
+  // Limpieza: el usuario creado por SSO y el vínculo con Google del usuario demo
+  jest.resetModules();
+  const prisma = require('../lib/prisma');
+  await prisma.user.deleteMany({ where: { email: 'nueva@example.com' } });
+  await prisma.user.updateMany({ where: { email: 'test@example.com' }, data: { authProvider: 'LOCAL', providerId: null } });
+  await prisma.$disconnect();
+});
+
 function extractCookieValue(setCookieHeader, name) {
   const cookie = setCookieHeader.find((c) => c.startsWith(`${name}=`));
   return cookie.split(';')[0].split('=')[1];
@@ -117,6 +126,9 @@ describe('SSO con Google (SCRUM-16)', () => {
       .query({ code: 'valid-code', state: stateCookie });
 
     expect(callbackRes.status).toBe(200);
-    expect(callbackRes.body.user.id).toBe(1); // se vinculó, no creó un usuario nuevo
+    // se vinculó al usuario demo existente, no creó un usuario nuevo
+    const prisma = require('../lib/prisma');
+    const demo = await prisma.user.findUnique({ where: { email: 'test@example.com' } });
+    expect(callbackRes.body.user.id).toBe(demo.id);
   });
 });
