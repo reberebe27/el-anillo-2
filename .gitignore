@@ -1,4 +1,8 @@
 node_modules/
 .env
 .env.local
+# respaldos del .env (tienen claves): nunca al repo
+.env.bak*
+*.env.bak*
 dist/
+backend/reports/

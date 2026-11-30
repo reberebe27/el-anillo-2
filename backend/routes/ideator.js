@@ -11,6 +11,7 @@ const { SCENARIOS } = require('../ideator/architectureScenarios');
 const { erDiagram, navigationMap } = require('../ideator/diagrams');
 const consistency = require('../ideator/consistency');
 const documents = require('../ideator/documents');
+const { buildTestPlan, testPlanMarkdown } = require('../ideator/testPlan');
 
 /**
  * Ideator — motor conversacional por etapas (EPICs 3-8).
@@ -98,6 +99,8 @@ router.get(`${base}/stages/:stage`, canRead, loadStage, async (req, res) => {
     state: stateView(req.stage, state),
     locked: info.locked,
     outdated: info.outdated,
+    needsReview: info.needsReview,
+    reviewItems: info.reviewItems,
     messages,
     versions,
     myRole: req.projectMembership.role,
@@ -163,6 +166,7 @@ router.post(`${base}/stages/:stage/messages`, canWrite, loadStage, async (req, r
         aiItems: Array.isArray(parsed.checklist) ? parsed.checklist : undefined,
         expectedVersion: state.version,
         userId: req.user.sub,
+        fromAI: true,
       });
     } catch (err) {
       return handleKnownError(err, res);
@@ -231,6 +235,7 @@ router.post(`${base}/stages/:stage/generate`, canWrite, loadStage, async (req, r
       aiItems: Array.isArray(parsed.checklist) ? parsed.checklist : [],
       expectedVersion: state.version,
       userId: req.user.sub,
+      fromAI: true,
     });
   } catch (err) {
     return handleKnownError(err, res);
@@ -375,13 +380,35 @@ router.post(`${base}/stages/:stage/approve`, ownerOnly, loadStage, async (req, r
   return res.json({ message: `Etapa aprobada (versión ${number})`, version: { number: version.number, createdAt: version.createdAt } });
 });
 
+/**
+ * Reabrir en CASCADA: la etapa y todas las posteriores aprobadas vuelven a
+ * borrador, porque se construyeron sobre la versión que ahora va a cambiar.
+ * Hay que volver a aprobarlas en orden. Sus datos y sus versiones aprobadas
+ * anteriores se conservan (historial), y su checklist se recalcula contra
+ * la nueva versión de las etapas previas cuando se vuelven a abrir.
+ */
 router.post(`${base}/stages/:stage/reopen`, ownerOnly, loadStage, async (req, res) => {
   const { projectId } = req.params;
   const current = await service.loadState(projectId, req.stage.key);
   if (current.status !== 'APPROVED') return res.status(409).json({ error: 'La etapa no está aprobada' });
-  await prisma.stageState.update({ where: { id: current.id }, data: { status: 'DRAFT', version: { increment: 1 } } });
-  logActivity(projectId, req.user.sub, 'stage.reopened', { stage: req.stage.key });
-  return res.json({ message: 'Etapa reabierta. La última versión aprobada sigue disponible en el historial de versiones.' });
+
+  const later = STAGES.slice(STAGES.findIndex((s) => s.key === req.stage.key) + 1).map((s) => s.key);
+  const toReopen = await prisma.stageState.findMany({
+    where: { projectId, status: 'APPROVED', stage: { in: [req.stage.key, ...later] } },
+    select: { id: true, stage: true },
+  });
+  await prisma.$transaction(
+    toReopen.map((st) => prisma.stageState.update({ where: { id: st.id }, data: { status: 'DRAFT', version: { increment: 1 } } }))
+  );
+
+  const cascaded = STAGES.filter((s) => s.key !== req.stage.key && toReopen.some((st) => st.stage === s.key));
+  logActivity(projectId, req.user.sub, 'stage.reopened', { stage: req.stage.key, cascade: cascaded.map((s) => s.key) });
+  return res.json({
+    message: cascaded.length
+      ? `Se reabrió "${req.stage.title}" y también ${cascaded.length === 1 ? 'la etapa siguiente' : `las ${cascaded.length} etapas siguientes`} (${cascaded.map((s) => s.title).join(', ')}). Hay que volver a aprobarlas en orden. Las versiones aprobadas anteriores quedan en el historial.`
+      : `Se reabrió "${req.stage.title}". La última versión aprobada queda en el historial de versiones.`,
+    reopened: [req.stage.key, ...cascaded.map((s) => s.key)],
+  });
 });
 
 router.get(`${base}/stages/:stage/versions/:number`, canRead, loadStage, async (req, res) => {
@@ -394,6 +421,24 @@ router.get(`${base}/stages/:stage/versions/:number`, canRead, loadStage, async (
     version: { number: v.number, createdAt: v.createdAt, approvedById: v.approvedById, data },
     ...(req.stage.key === 'DATABASE' ? { diagram: erDiagram(data) } : {}),
     ...(req.stage.key === 'FRONTEND' ? { diagram: navigationMap(data) } : {}),
+  });
+});
+
+// ─── Pruebas del producto (derivadas de las etapas aprobadas) ──────────────
+
+router.get(`${base}/tests`, canRead, async (req, res) => {
+  const { projectId } = req.params;
+  const [approved, ov] = await Promise.all([service.approvedData(projectId), service.overview(projectId)]);
+  const plan = buildTestPlan(approved);
+  if (String(req.query.format).toLowerCase() === 'md') {
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="pruebas.md"');
+    return res.send(`# ${project.name} — Pruebas unitarias y funcionales\n\n${testPlanMarkdown(plan)}\n`);
+  }
+  return res.json({
+    plan,
+    stages: ov.map((s) => ({ key: s.key, title: s.title, approved: s.status === 'APPROVED', approvedVersion: s.approvedVersion })),
   });
 });
 
@@ -428,9 +473,35 @@ async function reviewData(projectId) {
     : null;
 
   const blockers = [...issues.filter((i) => i.severity === 'error')];
-  if (!aiCheck) blockers.push({ severity: 'error', stages: [], message: 'Falta ejecutar la validación de consistencia con IA' });
-  else if (!aiCheck.upToDate) blockers.push({ severity: 'error', stages: [], message: 'La validación de consistencia está desactualizada: vuelve a ejecutarla' });
-  else aiCheck.issues.filter((i) => i.severity === 'error').forEach((i) => blockers.push(i));
+  if (!aiCheck) blockers.push({ severity: 'error', kind: 'consistency', stages: [], message: 'Falta ejecutar la validación de consistencia con IA' });
+  else if (!aiCheck.upToDate) blockers.push({ severity: 'error', kind: 'consistency', stages: [], message: 'La validación de consistencia está desactualizada: hubo cambios después. Vuelve a ejecutarla' });
+  else aiCheck.issues.filter((i) => i.severity === 'error').forEach((i) => blockers.push({ ...i, kind: 'contradiction' }));
+
+  // Qué hacer, en orden, para poder generar los documentos
+  const steps = [];
+  const byKind = (k) => issues.filter((i) => i.kind === k);
+  const titleOf = (key) => ov.find((x) => x.key === key)?.title || key;
+  const reviewStages = [...new Set(byKind('needs_review').map((i) => i.stages[0]))];
+  reviewStages.forEach((key) =>
+    steps.push({
+      kind: 'needs_review',
+      stage: key,
+      text: `Reabrir "${titleOf(key)}" y resolver: ${byKind('needs_review').filter((i) => i.stages[0] === key).map((i) => i.message).join('; ')}`,
+    })
+  );
+  const draftStages = ov.filter((x) => x.status !== 'APPROVED').map((x) => x.key);
+  const outdatedStages = byKind('outdated').map((i) => i.stages[0]);
+  if (reviewStages.length || draftStages.length || outdatedStages.length) {
+    const firstIdx = Math.min(...[...reviewStages, ...draftStages, ...outdatedStages].map((k) => STAGES.findIndex((x) => x.key === k)));
+    const toApprove = STAGES.slice(firstIdx).map((x) => x.title);
+    steps.push({
+      kind: 'approve',
+      stage: STAGES[firstIdx].key,
+      text: `Aprobar en orden: ${toApprove.join(' → ')}`,
+    });
+  }
+  if (!aiCheck || !aiCheck.upToDate || steps.length) steps.push({ kind: 'consistency', text: 'Validar consistencia con IA' });
+  else aiCheck.issues.filter((i) => i.severity === 'error').forEach((i) => steps.push({ kind: 'contradiction', text: `Resolver la contradicción: ${i.message}` }));
 
   const latestDocs = {};
   docs.forEach((d) => {
@@ -443,8 +514,9 @@ async function reviewData(projectId) {
       pending: (byStage[s.key]?.checklist || []).filter((i) => i.status !== 'resolved'),
     })),
     issues,
-    aiCheck,
+    aiCheck: aiCheck ? { ...aiCheck, issues: aiCheck.issues.map((i) => ({ ...i, kind: i.severity === 'error' ? 'contradiction' : 'suggestion' })) } : null,
     blockers,
+    steps,
     canGenerate: blockers.length === 0,
     documents: latestDocs,
     approved,

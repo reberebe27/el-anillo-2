@@ -4,6 +4,7 @@ import { get, patch, post, put } from '../api';
 import { useAuth } from '../auth';
 import Chat from '../components/Chat';
 import Checklist from '../components/Checklist';
+import Assumptions from '../components/Assumptions';
 import ProblemEditor from '../stages/ProblemEditor';
 import MvpEditor from '../stages/MvpEditor';
 import DatabaseEditor from '../stages/DatabaseEditor';
@@ -213,7 +214,12 @@ export default function StageView({ project, stages, onChange }) {
   };
 
   const reopen = async () => {
-    if (!window.confirm('Al reabrir, la versión aprobada queda en el historial y las etapas siguientes quedan desactualizadas hasta revisarlas. ¿Reabrir?')) return;
+    const idx = stages.findIndex((s) => s.key === stageKey);
+    const later = stages.slice(idx + 1).filter((s) => s.status === 'APPROVED');
+    const msg = later.length
+      ? `Al reabrir "${info.title}" también se reabren ${later.length === 1 ? 'la etapa siguiente' : `las ${later.length} etapas siguientes`} (${later.map((s) => s.title).join(', ')}), porque se construyeron sobre esta. Hay que volver a aprobarlas en orden. Lo que tienen definido se conserva y las versiones aprobadas quedan en el historial. ¿Reabrir?`
+      : 'Al reabrir, la versión aprobada queda en el historial y podrás editar la etapa. ¿Reabrir?';
+    if (!window.confirm(msg)) return;
     try {
       const res = await post(`/projects/${project.id}/stages/${stageKey}/reopen`);
       setNotice(res.message);
@@ -240,6 +246,7 @@ export default function StageView({ project, stages, onChange }) {
   const editable = canWrite && !approved && !view.locked;
   const Editor = EDITORS[stageKey];
   const p = view.state.progress;
+  const pendingHighCount = (draft?.assumptions || []).filter((a) => a.impact === 'high' && !a.confirmed).length;
   const prevTitle = stages[stages.findIndex((s) => s.key === stageKey) - 1]?.title;
   const disabledReason = view.locked
     ? `Esta etapa se habilita cuando se apruebe "${prevTitle}".`
@@ -279,7 +286,17 @@ export default function StageView({ project, stages, onChange }) {
       </header>
 
       {view.outdated && <p className="notice warn">Una etapa anterior cambió después de aprobar esta. Revísala y vuelve a aprobarla.</p>}
-      {approved && <p className="notice ok">Aprobada {view.versions[0] ? `(versión ${view.versions[0].number})` : ''}. Las etapas siguientes usan esta versión como referencia.</p>}
+      {approved && view.needsReview && (
+        <div className="notice warn" role="alert">
+          <strong>Aprobada, pero hoy tiene pendientes bloqueantes.</strong> Se aprobó antes de un cambio en las reglas del Ideator o en una etapa
+          anterior, así que su versión aprobada quedó incompleta:
+          <ul>{view.reviewItems.map((t) => <li key={t}>{t}</li>)}</ul>
+          {isOwner
+            ? <>Para corregirla: <strong>Reabrir</strong>, completar lo que falta y volver a aprobar (las etapas siguientes se reabren y se vuelven a aprobar en orden; no pierden lo definido).{' '}<button className="btn tiny" onClick={reopen}>Reabrir y corregir</button></>
+            : 'El dueño del proyecto tiene que reabrirla para corregirla.'}
+        </div>
+      )}
+      {approved && !view.needsReview && <p className="notice ok">Aprobada {view.versions[0] ? `(versión ${view.versions[0].number})` : ''}. Las etapas siguientes usan esta versión como referencia.</p>}
       {remoteChanged && (
         <p className="notice warn">
           Otro colaborador actualizó esta etapa mientras editabas.{' '}
@@ -315,6 +332,9 @@ export default function StageView({ project, stages, onChange }) {
             <button role="tab" aria-selected={tab === 'data'} className={tab === 'data' ? 'active' : ''} onClick={() => setTab('data')}>
               Lo definido {dirty && <span className="dot" aria-label="cambios sin guardar" />}
             </button>
+            <button role="tab" aria-selected={tab === 'assumptions'} className={tab === 'assumptions' ? 'active' : ''} onClick={() => setTab('assumptions')}>
+              Supuestos {(draft?.assumptions || []).length > 0 && <span className={`count ${pendingHighCount ? 'badge' : ''}`}>{(draft?.assumptions || []).length}</span>}
+            </button>
             {view.versions.length > 0 && (
               <button role="tab" aria-selected={tab === 'versions'} className={tab === 'versions' ? 'active' : ''} onClick={() => setTab('versions')}>
                 Versiones
@@ -337,14 +357,24 @@ export default function StageView({ project, stages, onChange }) {
                   onSelect={select}
                   canSelect={editable}
                 />
-                {editable && dirty && (
-                  <div className="savebar">
-                    <span className="small">Cambios sin guardar</span>
-                    <button className="btn ghost small" onClick={() => load({ force: true })}>Descartar</button>
-                    <button className="btn primary small" onClick={save} disabled={busy === 'save'}>{busy === 'save' ? 'Guardando…' : 'Guardar cambios'}</button>
-                  </div>
-                )}
               </>
+            )}
+            {tab === 'assumptions' && (
+              <Assumptions
+                items={draft?.assumptions || []}
+                editable={editable}
+                onChange={(list) => {
+                  setDraft((d) => ({ ...d, assumptions: list }));
+                  setDirty(true);
+                }}
+              />
+            )}
+            {editable && dirty && (tab === 'data' || tab === 'assumptions') && (
+              <div className="savebar">
+                <span className="small">Cambios sin guardar</span>
+                <button className="btn ghost small" onClick={() => load({ force: true })}>Descartar</button>
+                <button className="btn primary small" onClick={save} disabled={busy === 'save'}>{busy === 'save' ? 'Guardando…' : 'Guardar cambios'}</button>
+              </div>
             )}
             {tab === 'versions' && <Versions projectId={project.id} stageKey={stageKey} versions={view.versions} Editor={Editor} />}
           </div>

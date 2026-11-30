@@ -244,6 +244,12 @@ google.get('/google/callback', async (req, res) => {
     if (toApp) return res.redirect(`${FRONTEND_URL()}/projects`);
     return res.json({ message: 'Autenticado vía Google', user: publicUser(user) });
   } catch (err) {
+    console.error('[SSO Google] fallo en el callback:', err);
+    // Prisma lanza errores con code (P1001, P2002...) cuando falla la BD:
+    // no es culpa de Google, así que lo decimos claro.
+    if (err && (err.code || String(err.name || '').startsWith('Prisma'))) {
+      return fail(500, 'No se pudo guardar la sesión: error de base de datos (revisa que Supabase esté activo)');
+    }
     return fail(502, 'Error de comunicación con Google');
   }
 });

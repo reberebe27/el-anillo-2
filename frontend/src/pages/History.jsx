@@ -15,7 +15,7 @@ const describe = (h) => {
     case 'stage.updated': return `actualizó ${st}${d.via === 'chat' ? ' conversando con la IA' : ' a mano'} (v${d.version})`;
     case 'stage.generated': return `generó una propuesta de ${st} con la IA`;
     case 'stage.approved': return `aprobó ${st} (versión ${d.version})`;
-    case 'stage.reopened': return `reabrió ${st}`;
+    case 'stage.reopened': return `reabrió ${st}${(d.cascade || []).length ? ` y en cascada ${d.cascade.map((k) => STAGES[k] || k).join(', ')}` : ''}`;
     case 'message.edited': return `editó una respuesta en ${st}`;
     case 'checklist.updated': return `marcó "${d.item}" como ${d.status === 'resolved' ? 'resuelto' : 'pendiente'}`;
     case 'architecture.selected': return `eligió la arquitectura ${d.scenarioId}${d.confirmed ? ' y la confirmó' : ''}`;

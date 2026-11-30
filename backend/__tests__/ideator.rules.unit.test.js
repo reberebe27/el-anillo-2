@@ -89,11 +89,11 @@ describe('Etapa MVP (alcance, recorrido, requisitos, casos borde)', () => {
     expect(labels(blocking(mvp.rules(d)))).toMatch(/fuera del MVP/);
   });
 
-  test('pregunta por las 4 categorías de casos borde', () => {
+  test('pregunta por las 6 categorías de casos borde del enunciado', () => {
     const d = mvp.normalize({ ...F.MVP, edgeCases: [] });
     const edge = blocking(mvp.rules(d)).filter((i) => i.id.startsWith('rule:mvp.edge.'));
     expect(edge.map((i) => i.id).sort()).toEqual(
-      ['DEPENDENCY_DOWN', 'INSUFFICIENT_PERMISSIONS', 'MISSING_DATA', 'MISSING_RESOURCE'].map((c) => `rule:mvp.edge.${c}`).sort()
+      ['ACTION_NOT_POSSIBLE', 'DEPENDENCY_DOWN', 'INSUFFICIENT_PERMISSIONS', 'INVALID_DATA', 'MISSING_DATA', 'MISSING_RESOURCE'].map((c) => `rule:mvp.edge.${c}`).sort()
     );
   });
 
@@ -288,7 +288,27 @@ describe('Consistencia entre etapas', () => {
   test('si se cambia el MVP después de aprobar el frontend, se detecta la contradicción', () => {
     const changed = { ...approved, MVP: { number: 2, data: mvp.normalize({ ...F.MVP, features: F.MVP.features.filter((f) => f.id !== 'feat_agendar') }) } };
     const errors = deterministicIssues(ov, changed, {}).filter((i) => i.severity === 'error');
-    expect(errors.map((e) => e.message).join(' | ')).toMatch(/Frontend: "Agendar" cubre una funcionalidad que no está en el MVP/);
+    const fe = errors.filter((e) => e.stages[0] === 'FRONTEND');
+    expect(fe.map((e) => e.message).join(' | ')).toMatch(/"Agendar" cubre una funcionalidad que no está en el MVP/);
+    expect(fe.every((e) => e.kind === 'needs_review')).toBe(true);
+  });
+
+  test('una etapa aprobada ANTES de un cambio de reglas queda "requiere revisión" (no como contradicción)', () => {
+    // MVP aprobado sin los casos borde de datos inválidos ni de acción imposible
+    const viejo = { ...approved, MVP: { number: 1, data: mvp.normalize({ ...F.MVP, edgeCases: F.MVP.edgeCases.slice(0, 4) }) } };
+    const issues = deterministicIssues(ov, viejo, {});
+    const review = issues.filter((i) => i.kind === 'needs_review');
+    expect(review.map((i) => i.stages[0])).toEqual(['MVP', 'MVP']);
+    expect(review.map((i) => i.message).join(' | ')).toMatch(/datos inválidos/);
+    expect(issues.some((i) => /Contradicc/.test(i.kind))).toBe(false);
+  });
+
+  test('no repite el mismo problema dos veces', () => {
+    const viejo = { ...approved, MVP: { number: 1, data: mvp.normalize({ ...F.MVP, edgeCases: [] }) } };
+    const states = { MVP: { checklist: mvp.rules(viejo.MVP.data) } };
+    const issues = deterministicIssues(ov, viejo, states);
+    const keys = issues.map((i) => `${i.stages.join()}|${i.message}`);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   test('etapas no aprobadas o desactualizadas bloquean el cierre', () => {
@@ -296,5 +316,7 @@ describe('Consistencia entre etapas', () => {
     const msgs = deterministicIssues(ov2, approved, {}).map((i) => i.message).join(' | ');
     expect(msgs).toMatch(/"API" no está aprobada/);
     expect(msgs).toMatch(/desactualizada/);
+    const kinds = deterministicIssues(ov2, approved, {}).map((i) => i.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['not_approved', 'outdated']));
   });
 });

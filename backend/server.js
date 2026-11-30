@@ -1,4 +1,6 @@
 require('dotenv').config({ quiet: true });
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const { authenticate } = require('./middleware/auth');
@@ -8,12 +10,35 @@ const { wrap } = require('./lib/asyncRouter');
 const authRoutes = require('./routes/auth');
 const projectRoutes = require('./routes/projects');
 const ideatorRoutes = require('./routes/ideator');
+const prisma = require('./lib/prisma');
+const ai = require('./services/ai');
 
 const app = express();
+// En la nube (Render) la app corre detrás de un proxy HTTPS: así Express
+// reconoce la conexión como segura y las cookies `secure` funcionan.
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+// Las respuestas de la API dependen de la sesión: nunca se cachean en
+// proxies/CDN (si no, un usuario podría recibir datos de otro).
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+// Verificación de estado (la usa Render para saber si el servicio está sano)
+app.get('/api/health', async (req, res) => {
+  let db = 'ok';
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch (_) {
+    db = 'error';
+  }
+  const ok = db === 'ok';
+  return res.status(ok ? 200 : 503).json({ ok, db, ai: ai.isConfigured() ? 'configured' : 'missing', uptimeSec: Math.round(process.uptime()) });
+});
 
 // EPIC 1 — Autenticación. Las rutas de sesión responden en /api/* (como
 // siempre: /api/login, /api/me) y también en /api/auth/* (/api/auth/login…).
@@ -44,6 +69,18 @@ app.delete('/api/projects/:projectId/ping', authenticate, wrap(requireProjectRol
 app.use('/api', projectRoutes);
 app.use('/api', ideatorRoutes);
 
+// Ruta de API inexistente → 404 en JSON (no el index.html del frontend)
+app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
+
+// En producción el mismo servidor entrega el frontend compilado
+// (frontend/dist): una sola URL, sin CORS y con cookies del mismo origen.
+const FRONTEND_DIST = process.env.FRONTEND_DIST || path.join(__dirname, '..', 'frontend', 'dist');
+if (fs.existsSync(path.join(FRONTEND_DIST, 'index.html'))) {
+  app.use(express.static(FRONTEND_DIST, { index: false, maxAge: '1h' }));
+  // Rutas del SPA (/projects/123/stage/MVP…) → index.html
+  app.get('*', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(FRONTEND_DIST, 'index.html')));
+}
+
 // Manejador central de errores: cualquier excepción no controlada en una
 // ruta termina acá en vez de dejar la request colgada.
 // eslint-disable-next-line no-unused-vars
@@ -57,7 +94,7 @@ app.use((err, req, res, next) => {
 // Start server si se ejecuta directamente
 if (require.main === module) {
   const PORT = process.env.PORT || 3001;
-  app.listen(PORT, () => console.log(`Server listening on ${PORT}`));
+  app.listen(PORT, () => console.log(`Ideator escuchando en el puerto ${PORT} (${process.env.NODE_ENV || 'development'})`));
 }
 
 module.exports = app;

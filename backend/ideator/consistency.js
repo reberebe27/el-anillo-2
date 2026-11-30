@@ -23,35 +23,51 @@ const norm = (s) =>
  * @param {Array} overview  resultado de service.overview()
  * @param {Object} approved resultado de service.approvedData() (por etapa)
  * @param {Object} states   { STAGE: stageState } estados vigentes
- * @returns {Array<{severity:'error'|'warning', stages:string[], message:string}>}
+ * @returns {Array<{severity:'error'|'warning', kind:string, stages:string[], message:string}>}
+ *
+ * kind:
+ *  - not_approved: la etapa no está aprobada
+ *  - outdated:     una etapa anterior cambió después de aprobarla
+ *  - needs_review: está aprobada, pero su versión aprobada hoy tiene
+ *                  bloqueantes (se aprobó antes de un cambio en las reglas o
+ *                  en una etapa anterior) → hay que reabrirla y completarla
+ *  - pending:      bloqueante sin resolver en una etapa en curso
+ *  - role:         sugerencia sobre roles entre etapas (no bloquea)
  */
 function deterministicIssues(overview, approved, states) {
   const issues = [];
+  const seen = new Set();
+  const add = (issue) => {
+    const key = `${issue.stages.join(',')}|${issue.message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    issues.push(issue);
+  };
 
-  overview.forEach((s) => {
-    if (s.status !== 'APPROVED') issues.push({ severity: 'error', stages: [s.key], message: `La etapa "${s.title}" no está aprobada` });
-    if (s.outdated) {
-      issues.push({ severity: 'error', stages: [s.key], message: `La etapa "${s.title}" quedó desactualizada: una etapa anterior cambió después de aprobarla` });
-    }
-    const st = states[s.key];
-    if (st) {
-      pendingBlocking(st.checklist).forEach((i) =>
-        issues.push({ severity: 'error', stages: [s.key], message: `${s.title}: pendiente bloqueante — ${i.label}` })
-      );
-    }
-  });
-
-  // Re-ejecutar las reglas de cada etapa con las versiones aprobadas vigentes
+  // Bloqueantes de las versiones APROBADAS vigentes (reglas actuales, con el
+  // contexto de las demás versiones aprobadas)
   const ctx = {};
+  const approvedBlocking = {};
   STAGES.forEach((stage) => {
     const a = approved[stage.key];
     if (a) {
-      stage
-        .rules(a.data, ctx)
-        .filter((i) => i.type === 'blocking')
-        .forEach((i) => issues.push({ severity: 'error', stages: [stage.key], message: `${stage.title}: ${i.label}` }));
+      approvedBlocking[stage.key] = stage.rules(a.data, ctx).filter((i) => i.type === 'blocking');
       ctx[stage.key] = a.data;
     }
+  });
+
+  overview.forEach((s) => {
+    if (s.status !== 'APPROVED') {
+      add({ severity: 'error', kind: 'not_approved', stages: [s.key], message: `"${s.title}" no está aprobada` });
+      // Si está en curso, sus bloqueantes se ven en "Estado por etapa"
+      const st = states[s.key];
+      if (st) pendingBlocking(st.checklist).forEach((i) => add({ severity: 'error', kind: 'pending', stages: [s.key], message: i.label }));
+      return;
+    }
+    if (s.outdated) {
+      add({ severity: 'error', kind: 'outdated', stages: [s.key], message: `"${s.title}" quedó desactualizada: una etapa anterior cambió después de aprobarla` });
+    }
+    (approvedBlocking[s.key] || []).forEach((i) => add({ severity: 'error', kind: 'needs_review', stages: [s.key], message: i.label }));
   });
 
   // Roles: los tipos de usuario definidos deben verse reflejados en pantallas/API
@@ -61,12 +77,12 @@ function deterministicIssues(overview, approved, states) {
     const feRoles = new Set(ctx.FRONTEND.screens.flatMap((s) => [...s.roles, ...s.roleVariants.map((v) => v.role)]).map(norm));
     users.forEach((u) => {
       if (feRoles.size && !feRoles.has(norm(u))) {
-        issues.push({ severity: 'warning', stages: ['PROBLEM', 'FRONTEND'], message: `El usuario "${u}" no aparece en ninguna pantalla` });
+        add({ severity: 'warning', kind: 'role', stages: ['PROBLEM', 'FRONTEND'], message: `El usuario "${u}" no aparece en ninguna pantalla` });
       }
     });
     [...feRoles].forEach((r) => {
       if (r && !userSet.has(r) && !/admin|todos|all|invitado|visitante|public/.test(r)) {
-        issues.push({ severity: 'warning', stages: ['PROBLEM', 'FRONTEND'], message: `Las pantallas usan el rol "${r}", que no es un usuario objetivo definido` });
+        add({ severity: 'warning', kind: 'role', stages: ['PROBLEM', 'FRONTEND'], message: `Las pantallas usan el rol "${r}", que no es un usuario objetivo definido` });
       }
     });
   }
@@ -74,15 +90,13 @@ function deterministicIssues(overview, approved, states) {
     ctx.API.endpoints.forEach((e) =>
       e.roles.forEach((r) => {
         if (!userSet.has(norm(r)) && !/admin|owner|dueno|miembro|member|editor|viewer/.test(norm(r))) {
-          issues.push({ severity: 'warning', stages: ['PROBLEM', 'API'], message: `"${e.method} ${e.path}" exige el rol "${r}", que no es un usuario objetivo definido` });
+          add({ severity: 'warning', kind: 'role', stages: ['PROBLEM', 'API'], message: `"${e.method} ${e.path}" exige el rol "${r}", que no es un usuario objetivo definido` });
         }
       })
     );
   }
 
-  // Dedup
-  const seen = new Set();
-  return issues.filter((i) => (seen.has(i.message) ? false : seen.add(i.message)));
+  return issues;
 }
 
 /** Clave que identifica el conjunto de versiones aprobadas (para saber si una revisión de IA sigue vigente). */

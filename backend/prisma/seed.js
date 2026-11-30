@@ -14,7 +14,7 @@ const DEMO_USERS = [
 
 async function seed() {
   for (const u of DEMO_USERS) {
-    const passwordHash = await bcrypt.hash(u.password, 8);
+    const passwordHash = await bcrypt.hash(u.password, 10);
     await prisma.user.upsert({
       where: { email: u.email },
       // Si el usuario demo ya existía, se le restaura contraseña/rol/proveedor

@@ -8,6 +8,7 @@
     "dev": "node --watch server.js",
     "test": "jest --runInBand",
     "test:unit": "jest --runInBand --testPathPattern unit",
+    "test:report": "node scripts/test-report.js",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node prisma/seed.js",
     "postinstall": "prisma generate",

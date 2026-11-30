@@ -2,7 +2,9 @@ import { Field, ItemList, uid } from './fields';
 
 const PRIORITY = { MUST: 'Imprescindible', SHOULD: 'Importante', COULD: 'Deseable', WONT: 'No en el MVP' };
 const EDGE = {
-  MISSING_DATA: 'Falta de datos',
+  MISSING_DATA: 'Falta de información',
+  INVALID_DATA: 'Datos inválidos',
+  ACTION_NOT_POSSIBLE: 'Acción imposible',
   INSUFFICIENT_PERMISSIONS: 'Permisos insuficientes',
   MISSING_RESOURCE: 'Recurso inexistente',
   DEPENDENCY_DOWN: 'Dependencia caída',

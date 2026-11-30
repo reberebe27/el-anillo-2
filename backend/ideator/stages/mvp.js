@@ -3,8 +3,11 @@ const { str, arr, bool, withIds, ruleItem } = require('../util');
 const PRIORITIES = ['MUST', 'SHOULD', 'COULD', 'WONT'];
 
 // Categorías de casos borde por las que el sistema SIEMPRE pregunta (DoD Sprint 5)
+// (las 6 situaciones que nombra el enunciado del curso)
 const EDGE_CATEGORIES = {
-  MISSING_DATA: 'falta de datos o datos inválidos',
+  MISSING_DATA: 'falta de información obligatoria',
+  INVALID_DATA: 'datos inválidos o con formato incorrecto',
+  ACTION_NOT_POSSIBLE: 'una acción que no se puede completar (conflicto, cupo agotado, estado que no lo permite)',
   INSUFFICIENT_PERMISSIONS: 'permisos insuficientes',
   MISSING_RESOURCE: 'recursos inexistentes',
   DEPENDENCY_DOWN: 'dependencias o servicios externos caídos',
@@ -22,7 +25,7 @@ module.exports = {
     'Ahora definamos el MVP. Puedo proponerte uno a partir del problema aprobado (botón "Generar propuesta"), o lo conversamos: si tuvieras que lanzar algo útil en pocas semanas, ¿qué es lo mínimo que tu usuario necesita poder hacer?',
   generatable: true,
   goal:
-    'Acotar el MVP (funcionalidades dentro/fuera con prioridad MoSCoW), definir el recorrido principal paso a paso vinculado a esas funcionalidades, registrar requisitos funcionales, reglas de negocio e integraciones, y preguntar ACTIVAMENTE por casos borde: falta de datos, permisos insuficientes, recursos inexistentes y dependencias caídas.',
+    'Acotar el MVP (funcionalidades dentro/fuera con prioridad MoSCoW), definir el recorrido principal paso a paso vinculado a esas funcionalidades, registrar requisitos funcionales, reglas de negocio e integraciones, y preguntar ACTIVAMENTE por casos borde: falta de información, datos inválidos, acciones que no se pueden completar, permisos insuficientes, recursos inexistentes y dependencias caídas.',
   schema: `{
   "features": [{ "id": "string", "name": "string", "description": "string", "inScope": true, "priority": "MUST|SHOULD|COULD|WONT" }],
   "mainFlow": [{ "id": "string", "actor": "tipo de usuario", "action": "qué hace en este paso", "featureId": "id de una feature DENTRO del MVP" }],
@@ -31,7 +34,7 @@ module.exports = {
     "businessRules": [{ "id": "string", "description": "string" }],
     "integrations": [{ "id": "string", "name": "servicio externo", "purpose": "para qué se usa" }]
   },
-  "edgeCases": [{ "id": "string", "category": "MISSING_DATA|INSUFFICIENT_PERMISSIONS|MISSING_RESOURCE|DEPENDENCY_DOWN|OTHER", "scenario": "qué pasa", "expectedBehavior": "cómo debe responder el sistema" }]
+  "edgeCases": [{ "id": "string", "category": "MISSING_DATA|INVALID_DATA|ACTION_NOT_POSSIBLE|INSUFFICIENT_PERMISSIONS|MISSING_RESOURCE|DEPENDENCY_DOWN|OTHER", "scenario": "qué pasa", "expectedBehavior": "cómo debe responder el sistema" }]
 }`,
   EDGE_CATEGORIES,
 

@@ -11,6 +11,22 @@
  */
 const { erDiagram, navigationMap, sqlSchema } = require('./diagrams');
 const { SCENARIOS } = require('./architectureScenarios');
+const { STAGES } = require('./stages');
+const { assumptionsMarkdown } = require('./assumptions');
+const { buildTestPlan, testPlanMarkdown } = require('./testPlan');
+
+/** Encabezado fijo: cómo debe usar este documento una IA que no participó en la conversación. */
+function implementerNotes(kind) {
+  return [
+    '> **Instrucciones para quien implemente (persona o IA):**',
+    '> 1. Este documento es autocontenido: no existe otra conversación ni contexto. Las decisiones aquí escritas ya fueron aprobadas por el equipo.',
+    '> 2. Implementa **solo** lo que está dentro del MVP. Lo marcado como fuera del MVP no se construye.',
+    '> 3. Respeta **exactamente** los nombres de tablas, columnas, rutas, códigos de estado y roles de los anexos: son el contrato entre frontend, backend y base de datos.',
+    '> 4. La tabla de **Supuestos** registra decisiones tomadas sin información completa: trátalas como decisiones vigentes.',
+    `> 5. ${kind === 'SPECIFICATION' ? 'El Anexo F (**pruebas unitarias y funcionales**) define cuándo está terminado: cada caso debe quedar cubierto por una prueba automatizada.' : 'La especificación del producto (documento hermano) define el qué; este documento define el cómo.'}`,
+    '> 6. Si algo no está especificado, elige la opción más simple que sea coherente con estas decisiones y déjala anotada en el README.',
+  ].join('\n');
+}
 
 const TITLES = { SPECIFICATION: 'Especificación del producto', ARCHITECTURE: 'Arquitectura definitiva' };
 
@@ -73,6 +89,10 @@ function appendix(kind, approved) {
       api ? `${endpointsTable(api)}\n\n${endpointDetails(api)}` : '_Sin API aprobada._',
       '## Anexo D — Pantallas y navegación',
       fe ? `${screensAppendix(fe)}\n\n\`\`\`mermaid\n${navigationMap(fe)}\n\`\`\`` : '_Sin frontend aprobado._',
+      '## Anexo E — Supuestos asumidos durante la definición',
+      assumptionsMarkdown(approved, STAGES),
+      '## Anexo F — Pruebas unitarias y funcionales',
+      testPlanMarkdown(buildTestPlan(approved)),
     ].join('\n\n');
   }
 
@@ -90,6 +110,8 @@ function appendix(kind, approved) {
     db ? '```sql\n' + sqlSchema(db) + '\n```' : '',
     '## Anexo D — Endpoints',
     api ? endpointsTable(api) : '',
+    '## Anexo E — Supuestos asumidos durante la definición',
+    assumptionsMarkdown(approved, STAGES),
   ].join('\n\n');
 }
 
@@ -115,7 +137,8 @@ function buildDocumentMessages(kind, project, approved) {
 ## 11. Modelo de datos (explicación de cada entidad y relación)
 ## 12. Servicios / API (explicación de recursos, autenticación vs autorización)
 ## 13. Interfaz (pantallas, roles y navegación)
-## 14. Criterios de aceptación del MVP`
+## 14. Criterios de aceptación del MVP
+## 15. Estrategia de pruebas (frameworks sugeridos según la arquitectura, qué se cubre con pruebas unitarias y qué con funcionales; los casos concretos están en el Anexo F)`
       : `# ${project.name} — ${TITLES.ARCHITECTURE}
 ## 1. Resumen de la arquitectura elegida y por qué (vs. las otras 4 evaluadas)
 ## 2. Componentes y comunicación (incluye diagrama \`mermaid\` flowchart)
@@ -127,13 +150,14 @@ function buildDocumentMessages(kind, project, approved) {
 ## 8. Ambientes y variables de entorno
 ## 9. Observabilidad (logs, métricas, alertas)
 ## 10. Seguridad
-## 11. Riesgos técnicos y decisiones abiertas
-## 12. Pasos para levantar el proyecto desde cero`;
+## 11. Pruebas automatizadas y CI (frameworks, cómo se corren, qué corre en cada push)
+## 12. Riesgos técnicos y decisiones abiertas
+## 13. Pasos para levantar el proyecto desde cero`;
 
   return [
     {
       role: 'system',
-      content: `Eres un arquitecto de software que redacta documentación técnica en español. Escribe un documento Markdown AUTOCONTENIDO: quien lo lea (incluida una IA sin acceso a conversaciones previas) debe poder implementar el producto solo con este documento. Usa exclusivamente las decisiones aprobadas que se entregan; no inventes funcionalidades. Sé concreto (nombres de tablas, rutas, roles reales).${sc ? `\nArquitectura seleccionada: ${sc.name} — BD: ${sc.database}; Backend: ${sc.backend}; Frontend: ${sc.frontend}; Comunicación: ${sc.communication}.` : ''}
+      content: `Eres un arquitecto de software que redacta documentación técnica en español. Escribe un documento Markdown AUTOCONTENIDO: quien lo lea (incluida una IA sin acceso a conversaciones previas) debe poder implementar el producto solo con este documento. Usa exclusivamente las decisiones aprobadas que se entregan; no inventes funcionalidades. Sé concreto (nombres de tablas, rutas, roles reales). Prefiere precisión a extensión: cada sección debe contener decisiones verificables, no relleno. Cuando una decisión venga de un supuesto (campo "assumptions"), dilo explícitamente.${sc ? `\nArquitectura seleccionada: ${sc.name} — BD: ${sc.database}; Backend: ${sc.backend}; Frontend: ${sc.frontend}; Comunicación: ${sc.communication}.` : ''}
 Devuelve SOLO el Markdown con esta estructura (los anexos con SQL y tablas completas los agrega el sistema después, no los repitas):
 ${structure}`,
     },
@@ -142,7 +166,13 @@ ${structure}`,
 }
 
 function assemble(kind, body, approved) {
-  return `${body.trim()}\n\n---\n\n${appendix(kind, approved)}\n`;
+  let text = body.trim();
+  // Las instrucciones van justo después del título (o al inicio si la IA no puso título)
+  const firstLine = text.split('\n')[0];
+  text = /^#\s/.test(firstLine)
+    ? `${firstLine}\n\n${implementerNotes(kind)}\n${text.slice(firstLine.length)}`
+    : `${implementerNotes(kind)}\n\n${text}`;
+  return `${text}\n\n---\n\n${appendix(kind, approved)}\n`;
 }
 
-module.exports = { TITLES, buildDocumentMessages, assemble, endpointsTable };
+module.exports = { TITLES, buildDocumentMessages, assemble, endpointsTable, implementerNotes };

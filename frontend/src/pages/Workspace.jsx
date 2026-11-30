@@ -5,9 +5,10 @@ import StageView from './StageView';
 import Review from './Review';
 import Team from './Team';
 import History from './History';
+import ProjectTests from './ProjectTests';
 
 const STATUS_TEXT = (s) =>
-  s.outdated ? 'Desactualizada' : s.status === 'APPROVED' ? 'Aprobada' : s.locked ? 'Bloqueada' : s.progress.blocking ? `${s.progress.blocking} bloqueantes` : s.version ? 'En curso' : 'Sin empezar';
+  s.needsReview ? 'Requiere revisión' : s.outdated ? 'Desactualizada' : s.status === 'APPROVED' ? 'Aprobada' : s.locked ? 'Bloqueada' : s.progress.blocking ? `${s.progress.blocking} bloqueantes` : s.version ? 'En curso' : 'Sin empezar';
 
 export default function Workspace() {
   const { projectId } = useParams();
@@ -35,7 +36,7 @@ export default function Workspace() {
   if (error) return <main className="page"><p className="notice error">{error}</p></main>;
   if (!project || !stages) return <main className="page"><p className="muted">Cargando proyecto…</p></main>;
 
-  const current = stages.find((s) => s.status !== 'APPROVED' || s.outdated) || stages[stages.length - 1];
+  const current = stages.find((s) => s.status !== 'APPROVED' || s.outdated || s.needsReview) || stages[stages.length - 1];
 
   return (
     <div className="workspace">
@@ -46,6 +47,7 @@ export default function Workspace() {
         </div>
         <nav className="ws-tabs" aria-label="Secciones del proyecto">
           <NavLink to={`stage/${current.key}`} className={({ isActive }) => (isActive || location.pathname.includes('/stage/') ? 'active' : '')}>Etapas</NavLink>
+          <NavLink to="tests">Pruebas</NavLink>
           <NavLink to="review">Revisión final</NavLink>
           <NavLink to="team">Equipo</NavLink>
           <NavLink to="history">Historial</NavLink>
@@ -63,9 +65,9 @@ export default function Workspace() {
               <li key={s.key}>
                 <NavLink
                   to={`stage/${s.key}`}
-                  className={`rail-step ${s.status === 'APPROVED' && !s.outdated ? 'done' : ''} ${s.locked ? 'locked' : ''} ${s.outdated ? 'outdated' : ''} ${s.progress.blocking ? 'blocked' : ''}`}
+                  className={`rail-step ${s.status === 'APPROVED' && !s.outdated && !s.needsReview ? 'done' : ''} ${s.locked ? 'locked' : ''} ${s.outdated || s.needsReview ? 'outdated' : ''} ${s.progress.blocking || s.needsReview ? 'blocked' : ''}`}
                 >
-                  <span className="rail-num">{s.status === 'APPROVED' && !s.outdated ? '✓' : i + 1}</span>
+                  <span className="rail-num">{s.status === 'APPROVED' && !s.outdated && !s.needsReview ? '✓' : s.needsReview ? '!' : i + 1}</span>
                   <span className="rail-text">
                     <span className="rail-title">{s.title}</span>
                     <span className="rail-status">{STATUS_TEXT(s)}</span>
@@ -80,6 +82,7 @@ export default function Workspace() {
           <Routes>
             <Route index element={<Navigate to={`stage/${current.key}`} replace />} />
             <Route path="stage/:stageKey" element={<StageView project={project} stages={stages} onChange={refresh} />} />
+            <Route path="tests" element={<ProjectTests project={project} />} />
             <Route path="review" element={<Review project={project} onChange={refresh} />} />
             <Route path="team" element={<Team project={project} onChange={refresh} />} />
             <Route path="history" element={<History projectId={projectId} />} />

@@ -38,6 +38,8 @@ const MVP = {
     { id: 'cb_2', category: 'INSUFFICIENT_PERMISSIONS', scenario: 'Estudiante intenta editar agenda de tutor', expectedBehavior: '403' },
     { id: 'cb_3', category: 'MISSING_RESOURCE', scenario: 'Tutor eliminado', expectedBehavior: '404 y sugerir otros' },
     { id: 'cb_4', category: 'DEPENDENCY_DOWN', scenario: 'Correo caído', expectedBehavior: 'Reintentar y avisar' },
+    { id: 'cb_5', category: 'INVALID_DATA', scenario: 'Fecha de sesión en el pasado', expectedBehavior: '422 con el campo inválido' },
+    { id: 'cb_6', category: 'ACTION_NOT_POSSIBLE', scenario: 'Bloque ya reservado por otro estudiante', expectedBehavior: '409 y mostrar otros bloques' },
   ],
 };
 

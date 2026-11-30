@@ -49,7 +49,7 @@ function mockReply(messages, json) {
  * @param {{maxTokens?: number, reasoningEffort?: 'minimal'|'low'|'medium'|'high', json?: boolean}} opts
  *   json: true → se pide al modelo que responda un objeto JSON (response_format json_object)
  */
-async function chat(messages, opts = {}) {
+async function chatOnce(messages, opts = {}) {
   const c = config();
   if (c.mock) return mockReply(messages, opts.json);
 
@@ -72,14 +72,17 @@ async function chat(messages, opts = {}) {
         // `max_tokens`; usa `max_completion_tokens` (incluye los tokens de
         // razonamiento, por eso el margen es amplio).
         max_completion_tokens: opts.maxTokens || 4000,
-        reasoning_effort: opts.reasoningEffort || 'low',
+        // solo los modelos de razonamiento (gpt-5, o1/o3/o4) aceptan reasoning_effort
+        ...(/gpt-5|^o\d/i.test(c.deployment || '') ? { reasoning_effort: opts.reasoningEffort || 'low' } : {}),
         ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: controller.signal,
     });
   } catch (err) {
     if (err.name === 'AbortError') throw new AIError('La IA tardó demasiado en responder', 504);
-    throw new AIError('No se pudo conectar con Azure OpenAI');
+    const why = (err.cause && (err.cause.code || err.cause.message)) || err.message;
+    console.error('[IA] fallo de conexión con Azure OpenAI:', why);
+    throw new AIError(`No se pudo conectar con Azure OpenAI (${why})`);
   } finally {
     clearTimeout(timer);
   }
@@ -114,6 +117,24 @@ async function chat(messages, opts = {}) {
   }
 
   return content.trim();
+}
+
+/**
+ * chat() con reintentos: si la red corta la conexión (ECONNRESET, ETIMEDOUT,
+ * DNS momentáneo...), reintenta hasta 2 veces antes de mostrar el error.
+ */
+async function chat(messages, opts = {}) {
+  const maxRetries = 2;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await chatOnce(messages, opts);
+    } catch (err) {
+      const isNetwork = err instanceof AIError && /No se pudo conectar/.test(err.message);
+      if (!isNetwork || attempt >= maxRetries) throw err;
+      console.warn(`[IA] reintentando (${attempt + 1}/${maxRetries})…`);
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
 }
 
 module.exports = { chat, isConfigured, AIError };

@@ -65,12 +65,18 @@ async function overview(projectId) {
 
   let prevApproved = true;
   let prevApprovedAt = null;
+  const ctx = {};
   return STAGES.map((s) => {
     const st = states.find((x) => x.stage === s.key);
     const status = st?.status || 'DRAFT';
     const approvedAt = st?.approvedAt || null;
     const locked = !prevApproved;
     const outdated = status === 'APPROVED' && (!prevApproved || (prevApprovedAt && approvedAt && prevApprovedAt > approvedAt));
+    // Aprobada pero hoy con bloqueantes: se aprobó antes de un cambio en las
+    // reglas o en una etapa anterior. Hay que reabrirla y completarla.
+    const reviewItems =
+      status === 'APPROVED' && approved[s.key] ? s.rules(approved[s.key].data, ctx).filter((i) => i.type === 'blocking') : [];
+    if (approved[s.key]) ctx[s.key] = approved[s.key].data;
     const item = {
       key: s.key,
       title: s.title,
@@ -81,6 +87,8 @@ async function overview(projectId) {
       approvedVersion: approved[s.key]?.number || null,
       locked,
       outdated: Boolean(outdated),
+      needsReview: reviewItems.length > 0,
+      reviewItems: reviewItems.map((i) => i.label),
       progress: engine.progress(st?.checklist || []),
       messageCount: counts.find((c) => c.stage === s.key)?._count._all || 0,
     };
@@ -105,7 +113,7 @@ async function assertUnlocked(projectId, stageKey) {
  * que vio quien edita. Si alguien guardó entremedio → ConflictError (409),
  * nunca se sobrescribe en silencio.
  */
-async function saveState(projectId, stageKey, { data, aiItems, expectedVersion, userId, keepAi = true, selection }) {
+async function saveState(projectId, stageKey, { data, aiItems, expectedVersion, userId, keepAi = true, selection, fromAI = false }) {
   const stage = getStage(stageKey);
   const current = await loadState(projectId, stageKey);
 
@@ -121,8 +129,13 @@ async function saveState(projectId, stageKey, { data, aiItems, expectedVersion, 
 
   // En Arquitectura la selección/confirmación solo cambia vía `selection`
   // (acción explícita del usuario); la IA o una edición no la pueden alterar.
+  // Si la IA regenera la etapa y omite los supuestos, se conservan los que
+  // ya existían (los supuestos solo se borran de forma explícita).
+  let input = data && data.assumptions === undefined ? { ...data, assumptions: current.data.assumptions } : data;
+  // La IA nunca borra ni "desconfirma" lo que decidió una persona del equipo.
+  if (fromAI && input && Array.isArray(input.assumptions)) input = { ...input, assumptions: protectTeamAssumptions(current.data.assumptions, input.assumptions) };
   const normalized =
-    stageKey === 'ARCHITECTURE' ? stage.normalize(data, selection || current.data) : stage.normalize(data);
+    stageKey === 'ARCHITECTURE' ? stage.normalize(input, selection || current.data) : stage.normalize(input);
   const ctx = await contextFor(projectId, stageKey);
   const ai = aiItems ? engine.normalizeAiItems(aiItems, current.checklist) : keepAi ? (current.checklist || []).filter((i) => i.source === 'ai') : [];
   const checklist = engine.buildChecklist(stage, normalized, ctx, ai);
@@ -148,6 +161,24 @@ async function saveState(projectId, stageKey, { data, aiItems, expectedVersion, 
   return prisma.stageState.findUnique({ where: { id: current.id } });
 }
 
+/**
+ * Combina los supuestos que devuelve la IA con los actuales: se mantienen
+ * los agregados por el equipo (source 'user') aunque la IA los omita, y un
+ * supuesto ya confirmado sigue confirmado.
+ */
+function protectTeamAssumptions(current = [], incoming = []) {
+  const byId = Object.fromEntries((current || []).map((a) => [a.id, a]));
+  const merged = incoming.map((a) => {
+    const prev = byId[a?.id];
+    if (!prev) return a;
+    if (prev.source === 'user') return prev;
+    return prev.confirmed ? { ...a, confirmed: true } : a;
+  });
+  const ids = new Set(merged.map((a) => a?.id));
+  (current || []).filter((a) => a.source === 'user' && !ids.has(a.id)).forEach((a) => merged.push(a));
+  return merged;
+}
+
 /** Recalcula el checklist (ej: cuando cambió una etapa anterior). No cambia la versión. */
 async function refreshChecklist(projectId, stageKey) {
   const current = await loadState(projectId, stageKey);
@@ -157,4 +188,4 @@ async function refreshChecklist(projectId, stageKey) {
   return { ...current, checklist };
 }
 
-module.exports = { ConflictError, approvedData, contextFor, loadState, overview, assertUnlocked, saveState, refreshChecklist };
+module.exports = { ConflictError, protectTeamAssumptions, approvedData, contextFor, loadState, overview, assertUnlocked, saveState, refreshChecklist };

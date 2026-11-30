@@ -58,7 +58,7 @@ Estado: ✅ cumple el DoD · ⚠️ cumple con una observación.
 | Recorrido principal | ✅ | `mainFlow` vinculado a las funcionalidades del MVP; se exporta en los documentos finales | `ideator.rules.unit.test.js` › MVP |
 | Diferenciación entre info. abierta y bloqueante | ✅ | `docs/ideator-reglas-checklist.md`, `engine.classifyAiItem` | `ideator.rules.unit.test.js` › Clasificación |
 | Requisitos funcionales, reglas de negocio e integraciones | ✅ | `requirements.functional / businessRules / integrations` | Ídem |
-| Detección de casos borde | ✅ | Las 4 categorías son obligatorias y quedan registradas como requisitos | `ideator.rules.unit.test.js` › casos borde |
+| Detección de casos borde | ✅ | Las 6 categorías del enunciado (falta de información, datos inválidos, acción imposible, permisos, recurso inexistente, dependencia caída) son obligatorias y quedan registradas como requisitos | `ideator.rules.unit.test.js` › casos borde |
 
 ## Sprint 6: Base de datos
 
@@ -115,3 +115,15 @@ Estado: ✅ cumple el DoD · ⚠️ cumple con una observación.
 | Markdown de especificación | ✅ | `documents.js` (SPECIFICATION) + anexos SQL, ER, endpoints y pantallas | Ídem |
 | Tests unitarios de lógica crítica | ✅ | Permisos, reglas, consistencia, documentos e IA | `ideator.rules.unit.test.js`, `ai.service.unit.test.js` |
 | Hardening y caso simulado | ⚠️ | Hecho: manejo central de errores, timeouts de la IA, límites de tamaño y bloqueo optimista. | **Pendiente del equipo:** probar contra el caso simulado de evaluación cuando lo entreguen. |
+
+## Mejoras finales (ExpoPRO, diciembre)
+
+| Mejora | Estado | Dónde | Evidencia |
+|---|---|---|---|
+| Supuestos explícitos en las 6 etapas | ✅ | `ideator/assumptions.js`, pestaña **Supuestos** (`components/Assumptions.jsx`). Un supuesto de impacto alto sin confirmar es bloqueante. | `ideator.assumptions-docs.unit.test.js`, `ideator.assumptions.flow.test.js` |
+| 6 categorías de casos borde del enunciado | ✅ | `stages/mvp.js` (se agregan datos inválidos y acción que no se puede completar) | `ideator.rules.unit.test.js` |
+| Pruebas unitarias y funcionales de cada proyecto | ✅ | `ideator/testPlan.js` + pestaña **Pruebas** del proyecto (`pages/ProjectTests.jsx`, `GET /projects/:id/tests`). Unitarias: reglas de negocio, restricciones de BD, validaciones y permisos de la API. Funcionales: recorrido principal, casos borde, cada respuesta de cada endpoint y vistas por rol. | `ideator.testPlan.unit.test.js`, `ideator.flow.test.js` |
+| Documentos listos para una IA externa | ✅ | `documents.js`: instrucciones para quien implementa, Anexo E (supuestos) y Anexo F (pruebas unitarias y funcionales del producto) | `ideator.assumptions-docs.unit.test.js` |
+| Pruebas unitarias de seguridad | ✅ | JWT, `authenticate`, `requireRole`, `requireProjectRole` aislados | `security.unit.test.js` |
+| Reabrir en cascada | ✅ | Reabrir una etapa reabre todas las posteriores aprobadas; se vuelven a aprobar en orden. Datos e historial de versiones se conservan. | `ideator.flow.test.js` |
+| Despliegue en la nube | ✅ | `render.yaml` (un servicio: API + frontend), health check con BD, `trust proxy`, `Cache-Control: no-store` | `server.test.js`, [DESPLIEGUE.md](DESPLIEGUE.md) |

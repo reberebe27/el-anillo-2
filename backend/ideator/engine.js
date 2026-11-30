@@ -132,7 +132,9 @@ FORMATO DE RESPUESTA — responde SOLO con un objeto JSON válido, sin texto fue
 Reglas:
 - "data" siempre completo (no solo lo nuevo). Conserva los "id" existentes. No inventes datos que el usuario no dio: si propones algo, pregúntale si le sirve antes de darlo por hecho.
 - "checklist": decisiones que faltan según la conversación. "blocking" = decisión crítica sin la cual la etapa siguiente no se puede definir de forma coherente. "open" = detalle que se puede refinar después. Ante la duda, "open".
-- Máximo 2 preguntas por mensaje, las bloqueantes primero. Si el usuario no sabe algo, propón una opción razonable.
+- Máximo 2 preguntas por mensaje, las bloqueantes primero.
+- SUPUESTOS: nunca asumas en silencio. Si el usuario no sabe algo, dice "asume lo que te parezca" o tú completas algo que él no dijo, regístralo en "data.assumptions" (text, reason, impact) y menciónalo en tu respuesta. impact "high" = cambia de forma significativa el modelo de datos, la API, la interfaz o la arquitectura: déjalo con confirmed=false y pide confirmación explícita. Cuando el usuario acepte un supuesto, ponlo confirmed=true. Conserva los supuestos existentes (mismo id) y no cambies los que tengan source "user" ni des por no confirmado uno que ya está confirmado.
+- Revisa activamente los casos menos evidentes: falta de información, acciones que no se pueden completar, permisos insuficientes, recursos inexistentes, datos inválidos y servicios externos caídos.
 - Cuando no queden bloqueantes, dile que puede aprobar la etapa.
 - No avances a temas de otras etapas.`;
 }

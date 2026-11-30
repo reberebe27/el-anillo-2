@@ -58,6 +58,9 @@ export default function Review({ project, onChange }) {
 
   if (!review) return <p className="muted">{error || 'Cargando revisión…'}</p>;
   const doc = docs.find((d) => d.kind === open);
+  // A la derecha solo va lo que cruza etapas (roles + revisión de la IA); los
+  // pendientes de cada etapa ya se ven en "Estado por etapa".
+  const crossIssues = [...review.issues.filter((i) => i.kind === 'role'), ...(review.aiCheck?.issues || [])];
 
   return (
     <section className="review">
@@ -77,21 +80,37 @@ export default function Review({ project, onChange }) {
       </header>
       {error && <p className="notice error" role="alert">{error}</p>}
 
-      <div className={`gate ${review.canGenerate ? 'gate-open' : 'gate-closed'}`}>
-        {review.canGenerate
-          ? 'Todo listo: no hay pendientes, bloqueantes ni inconsistencias.'
-          : `${review.blockers.length} ${review.blockers.length === 1 ? 'impedimento' : 'impedimentos'} para generar los documentos finales.`}
-      </div>
+      {review.canGenerate ? (
+        <div className="gate gate-open">Todo listo: no hay pendientes, bloqueantes ni contradicciones. Ya puedes generar los documentos.</div>
+      ) : (
+        <div className="gate gate-closed">
+          <strong>Para generar los documentos finales falta:</strong>
+          <ol className="gate-steps">
+            {(review.steps || []).map((st, k) => (
+              <li key={k}>
+                {st.stage ? <Link to={`../stage/${st.stage}`} relative="path">{st.text}</Link> : st.text}
+              </li>
+            ))}
+            <li>Generar documentos</li>
+          </ol>
+        </div>
+      )}
 
       <div className="review-grid">
         <div>
           <h3 className="h3">Estado por etapa</h3>
           <ol className="review-stages">
             {review.stages.map((s) => (
-              <li key={s.key} className={s.status === 'APPROVED' && !s.outdated ? 'done' : ''}>
+              <li key={s.key} className={s.status === 'APPROVED' && !s.outdated && !s.needsReview ? 'done' : ''}>
                 <Link to={`../stage/${s.key}`} relative="path">{s.title}</Link>
-                <span className="small muted">
-                  {s.outdated ? ' desactualizada' : s.status === 'APPROVED' ? ` aprobada (v${s.approvedVersion})` : ' sin aprobar'}
+                <span className={`small ${s.needsReview || s.outdated ? 'stage-flag' : 'muted'}`}>
+                  {s.needsReview
+                    ? ` aprobada (v${s.approvedVersion}) · requiere revisión`
+                    : s.outdated
+                      ? ' desactualizada'
+                      : s.status === 'APPROVED'
+                        ? ` aprobada (v${s.approvedVersion})`
+                        : ' sin aprobar'}
                 </span>
                 {s.pending.length > 0 && (
                   <ul className="small">
@@ -112,17 +131,18 @@ export default function Review({ project, onChange }) {
           ) : (
             <p className="small muted">Todavía no se valida la consistencia con IA.</p>
           )}
-          {[...review.issues, ...(review.aiCheck?.issues || [])].length === 0 ? (
+          {crossIssues.length === 0 ? (
             <p className="small">Sin contradicciones detectadas.</p>
           ) : (
             <ul className="issues">
-              {[...review.issues, ...(review.aiCheck?.issues || [])].map((i, k) => (
+              {crossIssues.map((i, k) => (
                 <li key={k} className={i.severity}>
                   <span className="sev">{i.severity === 'error' ? 'Contradicción' : 'Sugerencia'}</span> {i.message}
                 </li>
               ))}
             </ul>
           )}
+          <p className="small muted">Los pendientes de cada etapa se muestran a la izquierda; acá solo lo que cruza varias etapas.</p>
         </div>
       </div>
 

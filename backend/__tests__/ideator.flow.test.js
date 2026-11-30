@@ -253,24 +253,107 @@ describe('Cierre — consistencia, revisión consolidada y documentos finales', 
     expect(spec.text).toMatch(/CREATE TABLE "users"/);
     expect(spec.text).toMatch(/\/api\/sessions\/:id/);
 
+    expect(spec.text).toMatch(/### F.1 Pruebas unitarias/);
+    expect(spec.text).toMatch(/### F.2 Pruebas funcionales/);
+
     const archDoc = await as(viewer).get(`/api/projects/${projectId}/documents/ARCHITECTURE/download`);
     expect(archDoc.text).toMatch(/DATABASE_URL/);
     expect(archDoc.text).toMatch(/React \+ Vite/);
   });
 
-  test('si se reabre una etapa, las siguientes quedan desactualizadas y se vuelve a bloquear el cierre', async () => {
-    expect((await as(owner).post(stageUrl('MVP', '/reopen'))).status).toBe(200);
+  test('pestaña Pruebas del proyecto: unitarias y funcionales del producto, para cualquier miembro y nadie más', async () => {
+    const res = await as(viewer).get(`/api/projects/${projectId}/tests`);
+    expect(res.status).toBe(200);
+    expect(res.body.plan.unit.length).toBeGreaterThan(0);
+    expect(res.body.plan.functional.length).toBeGreaterThan(0);
+    expect(res.body.plan.unit.map((t) => t.area)).toContain('Reglas de negocio');
+    expect(res.body.plan.functional[0].area).toBe('Recorrido principal');
+    expect(res.body.stages.every((s) => s.approved)).toBe(true);
+
+    const md = await as(viewer).get(`/api/projects/${projectId}/tests?format=md`);
+    expect(md.headers['content-type']).toMatch(/markdown/);
+    expect(md.text).toMatch(/^# TutorMatch — Pruebas unitarias y funcionales/);
+
+    expect((await as(outsider).get(`/api/projects/${projectId}/tests`)).status).toBe(404);
+    expect((await request(app).get(`/api/projects/${projectId}/tests`)).status).toBe(401);
+  });
+
+  test('si una etapa aprobada quedó incompleta (cambió una regla), se marca "requiere revisión" y la revisión dice qué hacer', async () => {
+    // Simula que MVP se aprobó cuando todavía no se exigían todos los casos borde
+    const v = await prisma.stageVersion.findFirst({ where: { projectId, stage: 'MVP' }, orderBy: { number: 'desc' } });
+    const incompleto = { ...v.data, edgeCases: v.data.edgeCases.filter((e) => !['INVALID_DATA', 'ACTION_NOT_POSSIBLE'].includes(e.category)) };
+    await prisma.stageVersion.update({ where: { id: v.id }, data: { data: incompleto } });
+
     const stages = (await as(viewer).get(`/api/projects/${projectId}/stages`)).body.stages;
-    expect(stages.find((s) => s.key === 'MVP').status).toBe('DRAFT');
-    expect(stages.find((s) => s.key === 'DATABASE').outdated).toBe(true);
+    const mvp = stages.find((s) => s.key === 'MVP');
+    expect(mvp.status).toBe('APPROVED');
+    expect(mvp.needsReview).toBe(true);
+    expect(mvp.reviewItems.join(' ')).toMatch(/datos inválidos/);
+    expect(stages.find((s) => s.key === 'PROBLEM').needsReview).toBe(false);
+
+    const st = await as(viewer).get(stageUrl('MVP'));
+    expect(st.body.needsReview).toBe(true);
+
+    const review = (await as(viewer).get(`/api/projects/${projectId}/review`)).body;
+    expect(review.canGenerate).toBe(false);
+    expect(review.steps[0]).toMatchObject({ kind: 'needs_review', stage: 'MVP' });
+    expect(review.steps[0].text).toMatch(/^Reabrir "MVP y requisitos"/);
+    expect(review.steps.map((x) => x.kind)).toEqual(['needs_review', 'approve', 'consistency']);
+    expect(review.steps[1].text).toMatch(/MVP y requisitos → Base de datos → API → Frontend → Arquitectura/);
+    // Sin duplicados y sin llamar "contradicción" a un pendiente
+    const keys = review.issues.map((i) => `${i.stages.join()}|${i.message}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(review.issues.filter((i) => i.stages[0] === 'MVP').every((i) => i.kind === 'needs_review')).toBe(true);
+
+    await prisma.stageVersion.update({ where: { id: v.id }, data: { data: v.data } });
+  });
+
+  test('solo el dueño puede reabrir una etapa', async () => {
+    expect((await as(editor).post(stageUrl('MVP', '/reopen'))).status).toBe(403);
+  });
+
+  test('reabrir una etapa reabre EN CASCADA todas las posteriores y bloquea el cierre', async () => {
+    const before = (await as(viewer).get(stageUrl('DATABASE'))).body.state.data;
+    const res = await as(owner).post(stageUrl('MVP', '/reopen'));
+    expect(res.status).toBe(200);
+    expect(res.body.reopened).toEqual(['MVP', 'DATABASE', 'API', 'FRONTEND', 'ARCHITECTURE']);
+    expect(res.body.message).toMatch(/las 4 etapas siguientes/);
+
+    const stages = (await as(viewer).get(`/api/projects/${projectId}/stages`)).body.stages;
+    expect(stages.find((s) => s.key === 'PROBLEM').status).toBe('APPROVED');
+    ['MVP', 'DATABASE', 'API', 'FRONTEND', 'ARCHITECTURE'].forEach((k) => expect(stages.find((s) => s.key === k).status).toBe('DRAFT'));
+    // MVP se puede editar; las siguientes quedan bloqueadas hasta volver a aprobar en orden
+    expect(stages.find((s) => s.key === 'MVP').locked).toBe(false);
+    ['DATABASE', 'API', 'FRONTEND', 'ARCHITECTURE'].forEach((k) => expect(stages.find((s) => s.key === k).locked).toBe(true));
+    expect((await as(owner).post(stageUrl('DATABASE', '/approve'))).status).toBe(409);
+
+    // Lo definido en las etapas siguientes se conserva (no se pierde trabajo)
+    expect((await as(viewer).get(stageUrl('DATABASE'))).body.state.data.entities).toEqual(before.entities);
 
     const review = await as(viewer).get(`/api/projects/${projectId}/review`);
     expect(review.body.canGenerate).toBe(false);
 
-    // La versión aprobada anterior sigue accesible
+    // La versión aprobada anterior sigue accesible en el historial
     const v1 = await as(viewer).get(stageUrl('MVP', '/versions/1'));
     expect(v1.status).toBe(200);
     expect(v1.body.version.data.features).toHaveLength(3);
+  });
+
+  test('al volver a aprobar en orden, cada etapa queda con una versión nueva', async () => {
+    expect((await as(owner).post(stageUrl('MVP', '/approve'))).status).toBe(200);
+    const stages = (await as(viewer).get(`/api/projects/${projectId}/stages`)).body.stages;
+    expect(stages.find((s) => s.key === 'DATABASE').locked).toBe(false);
+    expect(stages.find((s) => s.key === 'API').locked).toBe(true);
+    const db = await as(owner).post(stageUrl('DATABASE', '/approve'));
+    expect(db.status).toBe(200);
+    expect(db.body.version.number).toBe(2);
+  });
+
+  test('reabrir una etapa intermedia no afecta a las anteriores', async () => {
+    const res = await as(owner).post(stageUrl('DATABASE', '/reopen'));
+    expect(res.body.reopened).toEqual(['DATABASE']);
+    const stages = (await as(viewer).get(`/api/projects/${projectId}/stages`)).body.stages;
+    expect(stages.find((s) => s.key === 'MVP').status).toBe('APPROVED');
   });
 
   test('el historial registra las acciones del flujo', async () => {
