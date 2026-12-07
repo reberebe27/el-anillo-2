@@ -4,7 +4,7 @@
   "description": "Backend de Ideator — API REST (auth, proyectos, motor de IA por etapas)",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "prisma migrate deploy && node server.js",
     "dev": "node --watch server.js",
     "test": "jest --runInBand",
     "test:unit": "jest --runInBand --testPathPattern unit",

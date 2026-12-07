@@ -43,6 +43,24 @@ function checkCompatibility(scenarioId, ctx = {}) {
 }
 
 /**
+ * Capacidades transversales que la arquitectura debe resolver de forma
+ * concreta (archivos, tareas de fondo, avisos, IA, documentos, concurrencia,
+ * protección de datos). Si el producto no necesita alguna, se escribe
+ * "No aplica" y por qué: así queda explícito y no se olvida.
+ */
+const CAPABILITIES = {
+  files: { label: 'Archivos', ask: 'dónde se guardan los archivos, cómo se autoriza su descarga y cómo se validan (tipo, tamaño)' },
+  backgroundJobs: { label: 'Tareas de fondo', ask: 'cómo se ejecutan las tareas programadas o asíncronas sin una pantalla abierta (cola, planificador, reintentos)' },
+  notifications: { label: 'Notificaciones', ask: 'cómo se envían los avisos (push, correo, dentro de la app) y qué pasa si fallan' },
+  ai: { label: 'IA y servicios externos', ask: 'qué proveedor de IA u otros servicios externos se usan, con qué datos, límites y qué pasa si fallan' },
+  documents: { label: 'Documentos y enlaces', ask: 'cómo se generan PDF/reportes/exportaciones y cómo se comparten, vencen o revocan los enlaces' },
+  concurrency: { label: 'Concurrencia y versiones', ask: 'cómo se evitan cambios perdidos y operaciones duplicadas (versionado, idempotencia, conflictos)' },
+  dataProtection: { label: 'Protección de datos', ask: 'cifrado, respaldo, retención, eliminación de datos y tratamiento de datos sensibles' },
+};
+const CAPABILITY_KEYS = Object.keys(CAPABILITIES);
+const NOT_APPLICABLE = /^no aplica/i;
+
+/**
  * Etapa 6 — Arquitectura (EPIC 7, Sprint 9).
  * La IA evalúa los 5 escenarios del catálogo con justificación basada en el
  * producto, recomienda uno; el usuario selecciona y confirma. Incluye
@@ -51,11 +69,11 @@ function checkCompatibility(scenarioId, ctx = {}) {
 module.exports = {
   key: 'ARCHITECTURE',
   title: 'Arquitectura',
-  description: '5 escenarios evaluados, selección justificada, autenticación y operación.',
+  description: '5 escenarios evaluados, selección justificada, autenticación, capacidades del sistema y operación.',
   greeting:
     'Hablemos de arquitectura. Voy a evaluar los 5 escenarios disponibles contra lo que ya definimos (botón "Generar propuesta"). ¿Tienen restricciones de presupuesto, equipo o nube (por ejemplo, Azure por la universidad)?',
   goal:
-    'Evaluar los 5 escenarios de arquitectura del catálogo con una justificación basada en ESTE producto (usuarios, MVP, datos, API, pantallas), no solo nombres de herramientas; recomendar uno; documentar cómo se valida identidad, sesión/token, SSO y permisos; y los aspectos operacionales (Docker, despliegue, variables de entorno, ambientes, observabilidad).',
+    'Evaluar los 5 escenarios de arquitectura del catálogo con una justificación basada en ESTE producto (usuarios, MVP, datos, API, pantallas), no solo nombres de herramientas; recomendar uno; documentar cómo se valida identidad, sesión/token, SSO y permisos; resolver de forma CONCRETA las capacidades del sistema (archivos, tareas de fondo, notificaciones, IA y servicios externos, generación de documentos y enlaces, concurrencia y versiones, protección de datos), sin frases vagas como "se usará seguridad estándar"; y los aspectos operacionales (Docker, despliegue, variables de entorno, ambientes, observabilidad).',
   generatable: true,
   checkCompatibility,
   schema: `{
@@ -63,6 +81,9 @@ module.exports = {
   "recommendedId": "id del escenario recomendado",
   "recommendationReason": "string",
   "auth": { "identity": "cómo se valida la identidad (login, SSO)", "session": "cómo se maneja la sesión/token", "permissions": "cómo se validan permisos/roles en el backend", "sso": "proveedor(es) SSO y flujo" },
+  "capabilities": {
+${CAPABILITY_KEYS.map((k) => `    "${k}": "${CAPABILITIES[k].ask} — o 'No aplica: <razón>'"`).join(',\n')}
+  },
   "operations": {
     "docker": "qué se dockeriza y cómo",
     "deployment": "dónde y cómo se despliega",
@@ -74,6 +95,7 @@ module.exports = {
 }
 "evaluations" debe incluir los 5 escenarios. fitScore de 1 a 5. NO cambies los stacks del catálogo.`,
   SCENARIOS,
+  CAPABILITIES,
 
   empty() {
     return {
@@ -83,6 +105,7 @@ module.exports = {
       selectedId: null,
       confirmed: false,
       auth: { identity: '', session: '', permissions: '', sso: '' },
+      capabilities: Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, ''])),
       operations: { docker: '', deployment: '', envVars: [], environments: [], observability: '' },
       compatibility: [],
     };
@@ -117,6 +140,7 @@ module.exports = {
         permissions: str(d.auth?.permissions),
         sso: str(d.auth?.sso),
       },
+      capabilities: Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, str(d.capabilities?.[k])])),
       operations: {
         docker: str(d.operations?.docker),
         deployment: str(d.operations?.deployment),
@@ -153,6 +177,15 @@ module.exports = {
     const authLabels = { identity: 'cómo se valida la identidad', session: 'cómo se maneja la sesión/token', permissions: 'cómo se validan los permisos', sso: 'la estrategia de SSO' };
     Object.entries(authLabels).forEach(([k, label]) => {
       if (!d.auth[k]) items.push(ruleItem(`arch.auth.${k}`, `Documentar ${label}`));
+    });
+
+    CAPABILITY_KEYS.forEach((k) => {
+      const v = d.capabilities?.[k] || '';
+      if (!v) {
+        items.push(ruleItem(`arch.cap.${k}`, `Definir ${CAPABILITIES[k].ask} (o "No aplica" y por qué)`));
+      } else if (!NOT_APPLICABLE.test(v) && v.length < 40) {
+        items.push(ruleItem(`arch.cap.${k}.vague`, `Concretar "${CAPABILITIES[k].label}": la descripción es demasiado general`, 'open'));
+      }
     });
 
     const ops = d.operations;

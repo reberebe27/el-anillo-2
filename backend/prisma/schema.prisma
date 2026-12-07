@@ -65,6 +65,10 @@ model Project {
   id          String   @id @default(uuid())
   name        String
   description String?
+  // Documento base (enunciado del cliente): texto que la IA recibe en todas
+  // las etapas. Se sube como .md/.txt/.pdf; el frontend extrae el texto.
+  brief       String?
+  briefName   String?
 
   createdById String
   createdBy   User     @relation("ProjectCreator", fields: [createdById], references: [id])

@@ -10,6 +10,7 @@
  * sea autocontenido: una IA externa sin contexto debería poder implementarlo.
  */
 const { erDiagram, navigationMap, sqlSchema } = require('./diagrams');
+const { briefBlock } = require('./engine');
 const { SCENARIOS } = require('./architectureScenarios');
 const { STAGES } = require('./stages');
 const { assumptionsMarkdown } = require('./assumptions');
@@ -23,8 +24,9 @@ function implementerNotes(kind) {
     '> 2. Implementa **solo** lo que está dentro del MVP. Lo marcado como fuera del MVP no se construye.',
     '> 3. Respeta **exactamente** los nombres de tablas, columnas, rutas, códigos de estado y roles de los anexos: son el contrato entre frontend, backend y base de datos.',
     '> 4. La tabla de **Supuestos** registra decisiones tomadas sin información completa: trátalas como decisiones vigentes.',
-    `> 5. ${kind === 'SPECIFICATION' ? 'El Anexo F (**pruebas unitarias y funcionales**) define cuándo está terminado: cada caso debe quedar cubierto por una prueba automatizada.' : 'La especificación del producto (documento hermano) define el qué; este documento define el cómo.'}`,
+    `> 5. ${kind === 'SPECIFICATION' ? 'El Anexo F (**pruebas unitarias y funcionales**) y el Anexo H (**criterios de aceptación**) definen cuándo está terminado: cada caso debe quedar cubierto por una prueba automatizada.' : 'La especificación del producto (documento hermano) define el qué; este documento define el cómo.'}`,
     '> 6. Si algo no está especificado, elige la opción más simple que sea coherente con estas decisiones y déjala anotada en el README.',
+    '> 7. El anexo de **Observaciones abiertas** lista mejoras que la revisión final recomendó y el equipo no aplicó (no bloquean): considéralas al implementar, sin contradecir lo aprobado.',
   ].join('\n');
 }
 
@@ -73,7 +75,57 @@ function screensAppendix(fe) {
     .join('\n\n');
 }
 
-function appendix(kind, approved) {
+const cell = (s) => String(s || '').replace(/\|/g, '/').replace(/\n+/g, ' ');
+
+function useCasesAppendix(mvp) {
+  const featName = (id) => mvp.features.find((f) => f.id === id)?.name;
+  return (mvp.useCases || [])
+    .map((u) =>
+      [
+        `#### ${u.code ? `${u.code} — ` : ''}${u.name}`,
+        `- **Actor:** ${u.actor || '—'}${featName(u.featureId) ? ` · **Funcionalidad:** ${featName(u.featureId)}` : ''}`,
+        `- **Precondición:** ${u.preconditions || '—'}`,
+        u.steps.length ? `- **Pasos:**\n${u.steps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}` : '',
+        `- **Resultado:** ${u.result || '—'}`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .join('\n\n');
+}
+
+function acceptanceAppendix(mvp) {
+  const featName = (id) => mvp.features.find((f) => f.id === id)?.name || 'General';
+  return [
+    '| Código | Funcionalidad | Qué se verifica | Resultado esperado |',
+    '|---|---|---|---|',
+    ...(mvp.acceptanceCriteria || []).map((c) => `| ${cell(c.code) || '—'} | ${cell(featName(c.featureId))} | ${cell(c.criterion)} | ${cell(c.expected)} |`),
+  ].join('\n');
+}
+
+function capabilitiesAppendix(arch) {
+  const { CAPABILITIES } = STAGES.find((s) => s.key === 'ARCHITECTURE');
+  return [
+    '| Capacidad | Decisión |',
+    '|---|---|',
+    ...Object.entries(CAPABILITIES).map(([k, c]) => `| ${c.label} | ${cell(arch.capabilities?.[k]) || '_Sin definir_'} |`),
+  ].join('\n');
+}
+
+function openIssuesAppendix(openIssues) {
+  const list = (openIssues || []).filter((i) => i && i.message);
+  if (!list.length) return '_La revisión final no dejó observaciones abiertas._';
+  const title = (k) => STAGES.find((s) => s.key === k)?.title || k;
+  return list
+    .map((i, n) => {
+      const fixes = (i.fixes || []).map((f) => `   - **${title(f.stage)}:** ${f.change}`).join('\n');
+      return `${n + 1}. ${i.message}${fixes ? `\n   - Corrección recomendada:\n${fixes.replace(/^ {3}- /gm, '     - ')}` : ''}`;
+    })
+    .join('\n');
+}
+
+function appendix(kind, approved, openIssues) {
+  const mvp = approved.MVP?.data;
   const db = approved.DATABASE?.data;
   const api = approved.API?.data;
   const fe = approved.FRONTEND?.data;
@@ -93,6 +145,12 @@ function appendix(kind, approved) {
       assumptionsMarkdown(approved, STAGES),
       '## Anexo F — Pruebas unitarias y funcionales',
       testPlanMarkdown(buildTestPlan(approved)),
+      '## Anexo G — Casos de uso',
+      mvp?.useCases?.length ? useCasesAppendix(mvp) : '_Sin casos de uso aprobados._',
+      '## Anexo H — Criterios de aceptación',
+      mvp?.acceptanceCriteria?.length ? acceptanceAppendix(mvp) : '_Sin criterios de aceptación aprobados._',
+      '## Anexo I — Observaciones abiertas de la revisión final',
+      openIssuesAppendix(openIssues),
     ].join('\n\n');
   }
 
@@ -112,6 +170,10 @@ function appendix(kind, approved) {
     api ? endpointsTable(api) : '',
     '## Anexo E — Supuestos asumidos durante la definición',
     assumptionsMarkdown(approved, STAGES),
+    '## Anexo F — Capacidades del sistema',
+    arch ? capabilitiesAppendix(arch) : '_Sin arquitectura aprobada._',
+    '## Anexo G — Observaciones abiertas de la revisión final',
+    openIssuesAppendix(openIssues),
   ].join('\n\n');
 }
 
@@ -130,15 +192,17 @@ function buildDocumentMessages(kind, project, approved) {
 ## 4. Resultados esperados y métricas de éxito
 ## 5. Alcance del MVP (dentro / fuera, con prioridad)
 ## 6. Recorrido principal
-## 7. Requisitos funcionales
-## 8. Reglas de negocio
-## 9. Integraciones
-## 10. Casos borde y comportamiento esperado
-## 11. Modelo de datos (explicación de cada entidad y relación)
-## 12. Servicios / API (explicación de recursos, autenticación vs autorización)
-## 13. Interfaz (pantallas, roles y navegación)
-## 14. Criterios de aceptación del MVP
-## 15. Estrategia de pruebas (frameworks sugeridos según la arquitectura, qué se cubre con pruebas unitarias y qué con funcionales; los casos concretos están en el Anexo F)`
+## 7. Casos de uso (resumen: qué cubre cada uno y cómo se relacionan; el detalle paso a paso está en el Anexo G)
+## 8. Requisitos funcionales
+## 9. Reglas de negocio
+## 10. Integraciones
+## 11. Casos borde y comportamiento esperado
+## 12. Modelo de datos (explicación de cada entidad y relación)
+## 13. Servicios / API (explicación de recursos, autenticación vs autorización)
+## 14. Interfaz (pantallas, roles y navegación)
+## 15. Criterios de aceptación del MVP (cómo se verifica que el MVP está terminado; la tabla completa está en el Anexo H)
+## 16. Datos de prueba (conjunto ficticio con el que se verifican los casos de uso y los criterios; si el documento base trae uno, transcríbelo con sus identificadores)
+## 17. Estrategia de pruebas (frameworks sugeridos según la arquitectura, qué se cubre con pruebas unitarias y qué con funcionales; los casos concretos están en el Anexo F)`
       : `# ${project.name} — ${TITLES.ARCHITECTURE}
 ## 1. Resumen de la arquitectura elegida y por qué (vs. las otras 4 evaluadas)
 ## 2. Componentes y comunicación (incluye diagrama \`mermaid\` flowchart)
@@ -146,33 +210,42 @@ function buildDocumentMessages(kind, project, approved) {
 ## 4. Backend
 ## 5. Frontend
 ## 6. Autenticación, sesión/token, SSO y autorización
-## 7. Docker y despliegue
-## 8. Ambientes y variables de entorno
-## 9. Observabilidad (logs, métricas, alertas)
-## 10. Seguridad
-## 11. Pruebas automatizadas y CI (frameworks, cómo se corren, qué corre en cada push)
-## 12. Riesgos técnicos y decisiones abiertas
-## 13. Pasos para levantar el proyecto desde cero`;
+## 7. Archivos (almacenamiento, autorización de descarga, validación)
+## 8. Tareas de fondo y notificaciones (planificador o cola, reintentos, qué pasa si fallan)
+## 9. IA y servicios externos (proveedor, datos enviados, límites, manejo de fallas)
+## 10. Generación de documentos y enlaces compartidos (PDF, vencimiento, revocación)
+## 11. Concurrencia, versiones e idempotencia
+## 12. Protección de datos (cifrado, respaldo, retención, eliminación)
+## 13. Docker y despliegue
+## 14. Ambientes y variables de entorno
+## 15. Observabilidad (logs, métricas, alertas)
+## 16. Seguridad
+## 17. Pruebas automatizadas y CI (frameworks, cómo se corren, qué corre en cada push)
+## 18. Riesgos técnicos y decisiones abiertas
+## 19. Pasos para levantar el proyecto desde cero`;
 
   return [
     {
       role: 'system',
-      content: `Eres un arquitecto de software que redacta documentación técnica en español. Escribe un documento Markdown AUTOCONTENIDO: quien lo lea (incluida una IA sin acceso a conversaciones previas) debe poder implementar el producto solo con este documento. Usa exclusivamente las decisiones aprobadas que se entregan; no inventes funcionalidades. Sé concreto (nombres de tablas, rutas, roles reales). Prefiere precisión a extensión: cada sección debe contener decisiones verificables, no relleno. Cuando una decisión venga de un supuesto (campo "assumptions"), dilo explícitamente.${sc ? `\nArquitectura seleccionada: ${sc.name} — BD: ${sc.database}; Backend: ${sc.backend}; Frontend: ${sc.frontend}; Comunicación: ${sc.communication}.` : ''}
+      content: `Eres un arquitecto de software que redacta documentación técnica en español. Escribe un documento Markdown AUTOCONTENIDO: quien lo lea (incluida una IA sin acceso a conversaciones previas) debe poder implementar el producto solo con este documento. Usa exclusivamente las decisiones aprobadas que se entregan; no inventes funcionalidades (la única excepción son los datos de prueba, que puedes tomar del documento base del cliente si existe). Si una sección no tiene decisiones aprobadas que la respalden, dilo en una línea ("No definido en las etapas aprobadas") en vez de rellenarla. Sé concreto (nombres de tablas, rutas, roles reales). Prefiere precisión a extensión: cada sección debe contener decisiones verificables, no relleno. Cuando una decisión venga de un supuesto (campo "assumptions"), dilo explícitamente.${sc ? `\nArquitectura seleccionada: ${sc.name} — BD: ${sc.database}; Backend: ${sc.backend}; Frontend: ${sc.frontend}; Comunicación: ${sc.communication}.` : ''}
 Devuelve SOLO el Markdown con esta estructura (los anexos con SQL y tablas completas los agrega el sistema después, no los repitas):
 ${structure}`,
     },
-    { role: 'user', content: `Decisiones aprobadas del proyecto "${project.name}":\n\n${data}` },
+    {
+      role: 'user',
+      content: `Decisiones aprobadas del proyecto "${project.name}":\n\n${data}${project.brief ? `\n\nComo referencia del caso (para contexto, ejemplos y terminología; las decisiones aprobadas mandan si difieren):${briefBlock(project)}` : ''}`,
+    },
   ];
 }
 
-function assemble(kind, body, approved) {
+function assemble(kind, body, approved, openIssues = []) {
   let text = body.trim();
   // Las instrucciones van justo después del título (o al inicio si la IA no puso título)
   const firstLine = text.split('\n')[0];
   text = /^#\s/.test(firstLine)
     ? `${firstLine}\n\n${implementerNotes(kind)}\n${text.slice(firstLine.length)}`
     : `${implementerNotes(kind)}\n\n${text}`;
-  return `${text}\n\n---\n\n${appendix(kind, approved)}\n`;
+  return `${text}\n\n---\n\n${appendix(kind, approved, openIssues)}\n`;
 }
 
 module.exports = { TITLES, buildDocumentMessages, assemble, endpointsTable, implementerNotes };

@@ -8,6 +8,8 @@ const describe = (h) => {
   switch (h.action) {
     case 'project.created': return 'creó el proyecto';
     case 'project.updated': return 'editó los datos del proyecto';
+    case 'project.brief.updated': return `subió el documento base "${d.name}"`;
+    case 'project.brief.removed': return 'quitó el documento base';
     case 'member.invited': return `invitó a ${d.email} como ${d.role === 'EDITOR' ? 'editor' : 'lector'}`;
     case 'member.accepted': return 'aceptó la invitación';
     case 'member.declined': return 'rechazó la invitación';

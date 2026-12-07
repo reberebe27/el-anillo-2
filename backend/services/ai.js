@@ -26,7 +26,10 @@ function config() {
     endpoint: (process.env.AZURE_OPENAI_ENDPOINT || '').replace(/\/+$/, ''),
     apiKey: process.env.AZURE_OPENAI_API_KEY,
     deployment: process.env.AZURE_OPENAI_DEPLOYMENT || 'gpt-5',
-    timeoutMs: Number(process.env.AZURE_OPENAI_TIMEOUT_MS) || 120000,
+    // Las etapas grandes (decenas de endpoints o entidades) devuelven JSON
+    // extenso: 5 minutos de espera y 32k tokens de salida por defecto.
+    timeoutMs: Number(process.env.AZURE_OPENAI_TIMEOUT_MS) || 300000,
+    maxOutputTokens: Number(process.env.AZURE_OPENAI_MAX_OUTPUT_TOKENS) || 32000,
     mock: process.env.AI_MOCK === '1',
   };
 }
@@ -137,4 +140,9 @@ async function chat(messages, opts = {}) {
   }
 }
 
-module.exports = { chat, isConfigured, AIError };
+/** Tope de tokens de salida para respuestas largas (etapas y documentos finales). */
+function maxOutputTokens() {
+  return config().maxOutputTokens;
+}
+
+module.exports = { chat, isConfigured, maxOutputTokens, AIError };

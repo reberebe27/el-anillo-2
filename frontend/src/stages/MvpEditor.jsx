@@ -1,4 +1,4 @@
-import { Field, ItemList, uid } from './fields';
+import { Field, ItemList, Lines, uid } from './fields';
 
 const PRIORITY = { MUST: 'Imprescindible', SHOULD: 'Importante', COULD: 'Deseable', WONT: 'No en el MVP' };
 const EDGE = {
@@ -86,6 +86,47 @@ export default function MvpEditor({ data, onChange, editable }) {
       />
 
       <ItemList
+        title="Casos de uso"
+        items={data.useCases}
+        onChange={set('useCases')}
+        editable={editable}
+        empty="Cada caso de uso: quién lo hace, qué necesita antes, los pasos y el resultado."
+        addLabel="Agregar caso de uso"
+        make={() => ({ id: uid('uc'), code: '', name: '', actor: '', preconditions: '', steps: [], result: '', featureId: inScope[0]?.id || null })}
+        render={(u, up, ed) =>
+          ed ? (
+            <div className="stack tight">
+              <div className="grid-3">
+                <Field label="Código" value={u.code} onChange={(v) => up({ code: v })} editable placeholder="CU01" />
+                <Field label="Nombre" value={u.name} onChange={(v) => up({ name: v })} editable />
+                <Field label="Actor" value={u.actor} onChange={(v) => up({ actor: v })} editable />
+              </div>
+              <Field label="Precondición" value={u.preconditions} onChange={(v) => up({ preconditions: v })} editable />
+              <Lines label="Pasos" value={u.steps || []} onChange={(v) => up({ steps: v })} editable />
+              <Field label="Resultado" value={u.result} onChange={(v) => up({ result: v })} editable />
+              <label>
+                Funcionalidad
+                <select value={u.featureId || ''} onChange={(e) => up({ featureId: e.target.value || null })}>
+                  <option value="">Sin vincular</option>
+                  {features.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <details>
+              <summary>
+                {u.code && <strong>{u.code} </strong>}{u.name} <span className="muted small">· {u.actor || 'sin actor'}</span>{' '}
+                {u.featureId && <span className="tag">{featName(u.featureId)}</span>}
+              </summary>
+              {u.preconditions && <p className="small"><strong>Precondición:</strong> {u.preconditions}</p>}
+              {u.steps?.length > 0 && <ol className="small">{u.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+              <p className="small"><strong>Resultado:</strong> {u.result || <em>sin definir</em>}</p>
+            </details>
+          )
+        }
+      />
+
+      <ItemList
         title="Requisitos funcionales"
         items={data.requirements?.functional}
         onChange={setReq('functional')}
@@ -157,6 +198,39 @@ export default function MvpEditor({ data, onChange, editable }) {
             </div>
           ) : (
             <p><span className="tag">{EDGE[c.category]}</span> {c.scenario} — <em>{c.expectedBehavior || 'sin definir'}</em></p>
+          )
+        }
+      />
+
+      <ItemList
+        title="Criterios de aceptación"
+        items={data.acceptanceCriteria}
+        onChange={set('acceptanceCriteria')}
+        editable={editable}
+        empty="Qué se verifica para dar el MVP por terminado y qué resultado se espera."
+        addLabel="Agregar criterio"
+        make={() => ({ id: uid('ca'), code: '', criterion: '', expected: '', featureId: null })}
+        render={(c, up, ed) =>
+          ed ? (
+            <div className="stack tight">
+              <div className="grid-2">
+                <Field label="Código" value={c.code} onChange={(v) => up({ code: v })} editable placeholder="CA01" />
+                <label>
+                  Funcionalidad
+                  <select value={c.featureId || ''} onChange={(e) => up({ featureId: e.target.value || null })}>
+                    <option value="">General</option>
+                    {features.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </label>
+              </div>
+              <Field label="Qué se verifica" value={c.criterion} onChange={(v) => up({ criterion: v })} editable />
+              <Field label="Resultado esperado" value={c.expected} onChange={(v) => up({ expected: v })} editable />
+            </div>
+          ) : (
+            <p>
+              {c.code && <strong>{c.code} </strong>}{c.criterion} — <em>{c.expected || 'sin definir'}</em>{' '}
+              {c.featureId && <span className="tag">{featName(c.featureId)}</span>}
+            </p>
           )
         }
       />

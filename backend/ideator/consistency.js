@@ -9,8 +9,11 @@
  *     semánticas que las reglas no ven.
  */
 const { STAGES } = require('./stages');
-const { pendingBlocking } = require('./engine');
+const { pendingBlocking, briefBlock } = require('./engine');
 const { str, arr } = require('./util');
+
+const STAGE_KEYS = STAGES.map((s) => s.key);
+const MAX_ISSUES = 12;
 
 const norm = (s) =>
   str(s)
@@ -104,15 +107,68 @@ function versionsKey(approved) {
   return STAGES.map((s) => `${s.key}:${approved[s.key]?.number || 0}`).join('|');
 }
 
-function buildConsistencyMessages(project, approved) {
+/**
+ * Prompt de la revisión de consistencia.
+ * - "error" (bloquea los documentos) solo cuando algo NO SE PUEDE CUMPLIR:
+ *   un requisito del documento base, o una referencia a algo inexistente.
+ *   Lo demás es "warning": se muestra con su corrección, pero no bloquea.
+ * - `previous`: observaciones de la revisión anterior. La IA primero verifica
+ *   si se resolvieron, para que el ciclo revisar → corregir converja.
+ */
+function buildConsistencyMessages(project, approved, previous = []) {
   const data = STAGES.filter((s) => approved[s.key]).map((s) => `### ${s.title}\n${JSON.stringify(approved[s.key].data)}`).join('\n\n');
+  const errorRule = project.brief
+    ? `"error" (bloquea la generación de documentos) SOLO en dos casos:
+  (a) un caso de uso, escenario, regla, caso borde o criterio de aceptación EXPLÍCITO del documento base no se puede cumplir con lo aprobado; cita la sección del documento base;
+  (b) una etapa usa algo que NO EXISTE en la etapa de la que depende (una pantalla llama a un endpoint inexistente, un endpoint usa una tabla o rol inexistente, una funcionalidad del MVP no tiene ningún endpoint ni pantalla).
+Todo lo demás es "warning": datos que conviene agregar a una respuesta, contratos que conviene precisar, mejoras de diseño o detalles que se resuelven al implementar.`
+    : `"error" (bloquea la generación de documentos) SOLO cuando el producto no se puede construir como está definido: una etapa usa algo que NO EXISTE en la etapa de la que depende, o una funcionalidad del MVP no tiene cómo realizarse. Todo lo demás es "warning".`;
+  const prev = arr(previous).filter((i) => i && i.message);
+  const previousBlock = prev.length
+    ? `\n\nREVISIÓN ANTERIOR (el equipo pudo haber aplicado correcciones desde entonces):\n${prev
+        .map((i, n) => `${n + 1}. [${i.severity === 'error' ? 'error' : 'warning'}] ${i.message}`)
+        .join('\n')}\nPRIMERO verifica cada una contra las decisiones aprobadas actuales: si se resolvió, NO la reportes; si sigue sin resolverse, repórtala de nuevo con la misma severidad (ajusta la corrección si hace falta). Después agrega observaciones nuevas solo si son importantes, aplicando el mismo criterio de severidad.`
+    : '';
   return [
     {
       role: 'system',
-      content: `Eres un revisor técnico. Compara las decisiones de todas las etapas de un proyecto y detecta CONTRADICCIONES explícitas entre ellas (ej: un rol definido en el problema que no existe en la BD/API/pantallas, una pantalla para una funcionalidad fuera del MVP, una entidad sin uso, una arquitectura que no soporta lo definido, reglas de negocio que no se reflejan en los datos). Responde SOLO un JSON: {"issues":[{"severity":"error|warning","stages":["PROBLEM|MVP|DATABASE|API|FRONTEND|ARCHITECTURE"],"message":"en español, concreto y accionable"}]}. "error" solo para contradicciones reales que harían que el producto no se pueda construir como está definido. Si no hay problemas, {"issues":[]}.`,
+      content: `Eres un revisor técnico. Compara las decisiones de todas las etapas de un proyecto y detecta CONTRADICCIONES entre ellas${project.brief ? ' y con el documento base del cliente' : ''} (ej: un rol definido en el problema que no existe en la BD/API/pantallas, una pantalla para una funcionalidad fuera del MVP, una entidad sin uso, una arquitectura que no soporta lo definido, reglas de negocio que no se reflejan en los datos).
+Para CADA observación, recomienda cómo corregirla: en "fixes" indica, etapa por etapa (de la más temprana a la más tardía), el cambio CONCRETO que hay que hacer en esa etapa (qué agregar, quitar o cambiar, con nombres reales de tablas, endpoints o pantallas). Corrige en las etapas que están mal, no en las que ya cumplen. Cuida que la corrección no cree una contradicción nueva (por ejemplo, un campo "siempre presente" que en algún caso no existe).
+SEVERIDAD:
+${errorRule}
+Responde SOLO un JSON: {"issues":[{"severity":"error|warning","stages":["${STAGE_KEYS.join('|')}"],"message":"en español: qué no calza y por qué importa","fixes":[{"stage":"${STAGE_KEYS.join('|')}","change":"qué cambiar en esa etapa"}]}]}.
+Máximo ${MAX_ISSUES} observaciones: primero los errores y luego las advertencias más importantes. Si no hay problemas, {"issues":[]}.`,
     },
-    { role: 'user', content: `Proyecto "${project.name}"\n\n${data}` },
+    {
+      role: 'user',
+      content: `Proyecto "${project.name}"${briefBlock(project)}\n\nDecisiones aprobadas:\n\n${data}${previousBlock}`,
+    },
   ];
 }
 
-module.exports = { deterministicIssues, versionsKey, buildConsistencyMessages };
+/**
+ * Normaliza la respuesta de la IA: severidad válida, etapas existentes y
+ * correcciones recomendadas por etapa (ordenadas según el recorrido).
+ */
+function normalizeIssues(parsed) {
+  const stageKey = (s) => {
+    const k = String(s || '').toUpperCase();
+    return STAGE_KEYS.includes(k) ? k : null;
+  };
+  return arr(parsed?.issues)
+    .map((i) => {
+      const fixes = arr(i.fixes)
+        .map((f) => ({ stage: stageKey(f?.stage), change: str(f?.change, 1500) }))
+        .filter((f) => f.stage && f.change)
+        .sort((a, b) => STAGE_KEYS.indexOf(a.stage) - STAGE_KEYS.indexOf(b.stage));
+      const stages = [...new Set([...arr(i.stages).map(stageKey).filter(Boolean), ...fixes.map((f) => f.stage)])].sort(
+        (a, b) => STAGE_KEYS.indexOf(a) - STAGE_KEYS.indexOf(b)
+      );
+      return { severity: i.severity === 'error' ? 'error' : 'warning', stages, message: str(i.message, 1000), fixes };
+    })
+    .filter((i) => i.message)
+    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1))
+    .slice(0, MAX_ISSUES);
+}
+
+module.exports = { deterministicIssues, versionsKey, buildConsistencyMessages, normalizeIssues };

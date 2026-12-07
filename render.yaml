@@ -14,6 +14,8 @@ services:
     # --include=dev: con NODE_ENV=production npm omitiría vite (frontend) y
     # prisma (backend, lo necesita `prisma generate` en el postinstall).
     buildCommand: cd frontend && npm ci --include=dev && npm run build && cd ../backend && npm ci --include=dev
+    # `npm start` aplica primero las migraciones pendientes (prisma migrate deploy)
+    # en la BD de Supabase y luego levanta el servidor.
     startCommand: cd backend && npm start
     healthCheckPath: /api/health
     envVars:
@@ -36,6 +38,11 @@ services:
       - key: AZURE_OPENAI_API_KEY
         sync: false
       - key: AZURE_OPENAI_DEPLOYMENT
+        sync: false
+      # Opcionales: tope de salida y espera de la IA (por defecto 32000 tokens y 300000 ms)
+      - key: AZURE_OPENAI_MAX_OUTPUT_TOKENS
+        sync: false
+      - key: AZURE_OPENAI_TIMEOUT_MS
         sync: false
       - key: FRONTEND_URL
         sync: false

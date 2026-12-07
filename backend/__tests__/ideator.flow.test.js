@@ -227,10 +227,27 @@ describe('Cierre — consistencia, revisión consolidada y documentos finales', 
   });
 
   test('la IA detecta una contradicción → bloquea; al resolverla se habilita', async () => {
-    aiJson({ issues: [{ severity: 'error', stages: ['API'], message: 'Falta un endpoint para que el tutor vea su agenda' }] });
+    aiJson({
+      issues: [
+        {
+          severity: 'error',
+          stages: ['API'],
+          message: 'Falta un endpoint para que el tutor vea su agenda',
+          fixes: [
+            { stage: 'FRONTEND', change: 'Conectar la pantalla de agenda al nuevo endpoint' },
+            { stage: 'API', change: 'Agregar GET /tutores/:id/agenda' },
+          ],
+        },
+      ],
+    });
     let res = await as(editor).post(`/api/projects/${projectId}/review/consistency`);
     expect(res.status).toBe(200);
     expect(res.body.canGenerate).toBe(false);
+    // La corrección recomendada viaja ordenada por etapa y aparece en los pasos a seguir
+    expect(res.body.aiCheck.issues[0].fixes.map((f) => f.stage)).toEqual(['API', 'FRONTEND']);
+    const step = res.body.steps.find((st) => st.kind === 'contradiction');
+    expect(step.stage).toBe('API');
+    expect(step.text).toMatch(/Cómo: API: Agregar GET \/tutores\/:id\/agenda/);
 
     aiJson({ issues: [{ severity: 'warning', stages: ['FRONTEND'], message: 'Podrías agregar un perfil del tutor' }] });
     res = await as(editor).post(`/api/projects/${projectId}/review/consistency`);

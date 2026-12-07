@@ -6,6 +6,7 @@ import Review from './Review';
 import Team from './Team';
 import History from './History';
 import ProjectTests from './ProjectTests';
+import Brief from './Brief';
 
 const STATUS_TEXT = (s) =>
   s.needsReview ? 'Requiere revisión' : s.outdated ? 'Desactualizada' : s.status === 'APPROVED' ? 'Aprobada' : s.locked ? 'Bloqueada' : s.progress.blocking ? `${s.progress.blocking} bloqueantes` : s.version ? 'En curso' : 'Sin empezar';
@@ -47,6 +48,7 @@ export default function Workspace() {
         </div>
         <nav className="ws-tabs" aria-label="Secciones del proyecto">
           <NavLink to={`stage/${current.key}`} className={({ isActive }) => (isActive || location.pathname.includes('/stage/') ? 'active' : '')}>Etapas</NavLink>
+          <NavLink to="brief">Documento base</NavLink>
           <NavLink to="tests">Pruebas</NavLink>
           <NavLink to="review">Revisión final</NavLink>
           <NavLink to="team">Equipo</NavLink>
@@ -82,6 +84,7 @@ export default function Workspace() {
           <Routes>
             <Route index element={<Navigate to={`stage/${current.key}`} replace />} />
             <Route path="stage/:stageKey" element={<StageView project={project} stages={stages} onChange={refresh} />} />
+            <Route path="brief" element={<Brief project={project} onChange={refresh} />} />
             <Route path="tests" element={<ProjectTests project={project} />} />
             <Route path="review" element={<Review project={project} onChange={refresh} />} />
             <Route path="team" element={<Team project={project} onChange={refresh} />} />

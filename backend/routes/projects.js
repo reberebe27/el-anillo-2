@@ -81,6 +81,8 @@ router.get('/projects/:projectId', requireProjectRole('OWNER', 'EDITOR', 'VIEWER
       name: project.name,
       description: project.description,
       isPrivate: project.isPrivate,
+      briefName: project.briefName,
+      briefLength: project.brief ? project.brief.length : 0,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
       myRole: req.projectMembership.role,
@@ -92,6 +94,41 @@ router.get('/projects/:projectId', requireProjectRole('OWNER', 'EDITOR', 'VIEWER
       })),
     },
   });
+});
+
+/**
+ * Documento base del proyecto (enunciado del cliente). Es texto plano o
+ * Markdown: el frontend extrae el texto de los PDF antes de enviarlo. La IA lo
+ * recibe en todas las etapas, en la revisión de consistencia y al generar los
+ * documentos finales.
+ */
+const MAX_BRIEF_LENGTH = 300000;
+
+router.get('/projects/:projectId/brief', requireProjectRole('OWNER', 'EDITOR', 'VIEWER'), async (req, res) => {
+  const project = await prisma.project.findUnique({
+    where: { id: req.params.projectId },
+    select: { brief: true, briefName: true },
+  });
+  return res.json({ brief: project.brief ? { name: project.briefName, content: project.brief } : null });
+});
+
+router.put('/projects/:projectId/brief', requireProjectRole('OWNER', 'EDITOR'), async (req, res) => {
+  const content = typeof req.body?.content === 'string' ? req.body.content.replace(/\u0000/g, '').trim() : '';
+  const name = cleanText(req.body?.name, 200) || 'documento-base.md';
+  if (!content) return res.status(400).json({ error: 'El documento base está vacío' });
+  if (content.length > MAX_BRIEF_LENGTH) {
+    return res.status(413).json({ error: `El documento base es muy largo (máximo ${MAX_BRIEF_LENGTH.toLocaleString('es-CL')} caracteres)` });
+  }
+
+  await prisma.project.update({ where: { id: req.params.projectId }, data: { brief: content, briefName: name } });
+  await logActivity(req.params.projectId, req.user.sub, 'project.brief.updated', { name, length: content.length });
+  return res.json({ brief: { name, content } });
+});
+
+router.delete('/projects/:projectId/brief', requireProjectRole('OWNER', 'EDITOR'), async (req, res) => {
+  await prisma.project.update({ where: { id: req.params.projectId }, data: { brief: null, briefName: null } });
+  await logActivity(req.params.projectId, req.user.sub, 'project.brief.removed');
+  return res.status(204).end();
 });
 
 router.patch('/projects/:projectId', requireProjectRole('OWNER', 'EDITOR'), async (req, res) => {

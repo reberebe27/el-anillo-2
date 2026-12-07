@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { download, get, post } from '../api';
 import Markdown from '../components/Markdown';
+import { applyFixes, planFixes } from '../applyFixes';
+
+const STAGE_TITLES = { PROBLEM: 'Problema y usuarios', MVP: 'MVP y requisitos', DATABASE: 'Base de datos', API: 'API', FRONTEND: 'Frontend', ARCHITECTURE: 'Arquitectura' };
+const issueKey = (i) => `${i.severity}|${i.message}`;
 
 /**
  * Revisión consolidada + consistencia + documentos finales (Sprint 10).
@@ -14,6 +18,8 @@ export default function Review({ project, onChange }) {
   const [open, setOpen] = useState('SPECIFICATION');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [selected, setSelected] = useState({});
+  const [progress, setProgress] = useState([]);
   const canWrite = project.myRole !== 'VIEWER';
   const isOwner = project.myRole === 'OWNER';
 
@@ -37,6 +43,38 @@ export default function Review({ project, onChange }) {
       setReview(await post(`/projects/${project.id}/review/consistency`));
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const fixable = (review?.aiCheck?.upToDate ? review.aiCheck.issues : []).filter((i) => i.fixes?.length);
+  const isSelected = (i) => (selected[issueKey(i)] ?? i.severity === 'error');
+  const chosen = fixable.filter(isSelected);
+
+  const runFixes = async () => {
+    const { stages } = planFixes(chosen);
+    if (!stages.length) return;
+    const names = stages.map((k) => STAGE_TITLES[k]).join(', ');
+    if (!window.confirm(`Se reabrirán y volverán a aprobar estas etapas: ${names}. La IA aplicará ${chosen.length} corrección(es) en el chat de cada etapa. ¿Continuar?`)) return;
+    setBusy('fix');
+    setError('');
+    setProgress([]);
+    const onStep = (step) =>
+      setProgress((prev) => {
+        const idx = prev.findIndex((p) => p.stage === step.stage && p.text === step.text);
+        return idx >= 0 ? prev.map((p, k) => (k === idx ? step : p)) : [...prev, step];
+      });
+    try {
+      const result = await applyFixes(project.id, chosen, onStep);
+      if (result.review) setReview(result.review);
+      else await load();
+      setSelected({});
+      onChange();
+    } catch (err) {
+      setError(err.message);
+      setProgress((prev) => prev.map((p) => (p.status === 'running' ? { ...p, status: 'error' } : p)));
+      await load();
     } finally {
       setBusy('');
     }
@@ -67,7 +105,7 @@ export default function Review({ project, onChange }) {
       <header className="stage-head">
         <div>
           <h2>Revisión final</h2>
-          <p className="muted">Todas las decisiones en un solo lugar. Los documentos finales se generan cuando no queda nada pendiente ni contradictorio.</p>
+          <p className="muted">Todas las decisiones en un solo lugar. Ideator busca contradicciones entre las etapas, recomienda cómo corregirlas y puede aplicar las correcciones. Los documentos finales se generan cuando no queda nada pendiente ni contradictorio.</p>
         </div>
         <div className="stage-actions">
           {canWrite && <button className="btn" onClick={check} disabled={Boolean(busy)}>{busy === 'check' ? 'Validando…' : 'Validar consistencia'}</button>}
@@ -136,11 +174,52 @@ export default function Review({ project, onChange }) {
           ) : (
             <ul className="issues">
               {crossIssues.map((i, k) => (
-                <li key={k} className={i.severity}>
-                  <span className="sev">{i.severity === 'error' ? 'Contradicción' : 'Sugerencia'}</span> {i.message}
+                <li key={k} className={`issue-card ${i.severity}`}>
+                  <div className="issue-head">
+                    {isOwner && i.fixes?.length > 0 && review.aiCheck?.upToDate && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected(i)}
+                        disabled={Boolean(busy)}
+                        onChange={(e) => setSelected({ ...selected, [issueKey(i)]: e.target.checked })}
+                        aria-label="Incluir en las correcciones"
+                      />
+                    )}
+                    <span className="sev">{i.severity === 'error' ? 'Contradicción' : 'Sugerencia'}</span> {i.message}
+                  </div>
+                  {i.fixes?.length > 0 && (
+                    <div className="fixes">
+                      <strong className="small">Cómo corregirlo</strong>
+                      <ol className="small">
+                        {i.fixes.map((f, n) => (
+                          <li key={n}>
+                            <Link to={`../stage/${f.stage}`} relative="path">{STAGE_TITLES[f.stage] || f.stage}</Link>: {f.change}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
+          )}
+          {isOwner && fixable.length > 0 && (
+            <div className="fix-actions">
+              <button className="btn primary small" onClick={runFixes} disabled={Boolean(busy) || !chosen.length}>
+                {busy === 'fix' ? 'Aplicando correcciones…' : `Aplicar correcciones seleccionadas (${chosen.length})`}
+              </button>
+              <span className="small muted">Reabre las etapas afectadas, pide cada cambio a la IA y vuelve a aprobar en orden. Si algo queda pendiente, se detiene.</span>
+            </div>
+          )}
+          {progress.length > 0 && (
+            <ol className="fix-progress small" aria-live="polite">
+              {progress.map((p, k) => (
+                <li key={k} className={p.status}>
+                  {p.status === 'running' ? '⏳' : p.status === 'done' ? '✓' : '✗'} {p.stage ? <strong>{STAGE_TITLES[p.stage]}: </strong> : null}
+                  {p.status === 'error' && p.stage ? <Link to={`../stage/${p.stage}`} relative="path">{p.text}</Link> : p.text}
+                </li>
+              ))}
+            </ol>
           )}
           <p className="small muted">Los pendientes de cada etapa se muestran a la izquierda; acá solo lo que cruza varias etapas.</p>
         </div>

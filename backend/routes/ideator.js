@@ -131,7 +131,7 @@ async function runAI(req, buildMessages) {
   }
   const raw = await ai.chat(buildMessages({ project, stage: req.stage, data: state.data, checklist: state.checklist, ctx, history: history.slice(-MAX_HISTORY) }), {
     json: true,
-    maxTokens: 16000,
+    maxTokens: ai.maxOutputTokens(),
   });
   const parsed = engine.parseJsonReply(raw);
   return { state, parsed, raw };
@@ -501,7 +501,16 @@ async function reviewData(projectId) {
     });
   }
   if (!aiCheck || !aiCheck.upToDate || steps.length) steps.push({ kind: 'consistency', text: 'Validar consistencia con IA' });
-  else aiCheck.issues.filter((i) => i.severity === 'error').forEach((i) => steps.push({ kind: 'contradiction', text: `Resolver la contradicción: ${i.message}` }));
+  else
+    aiCheck.issues
+      .filter((i) => i.severity === 'error')
+      .forEach((i) =>
+        steps.push({
+          kind: 'contradiction',
+          stage: i.fixes?.[0]?.stage || i.stages?.[0],
+          text: `Resolver la contradicción: ${i.message}${i.fixes?.length ? ` — Cómo: ${i.fixes.map((f) => `${titleOf(f.stage)}: ${f.change}`).join(' · ')}` : ''}`,
+        })
+      );
 
   const latestDocs = {};
   docs.forEach((d) => {
@@ -530,22 +539,23 @@ router.get(`${base}/review`, canRead, async (req, res) => {
 
 router.post(`${base}/review/consistency`, canWrite, async (req, res) => {
   const { projectId } = req.params;
-  const [project, approved] = await Promise.all([prisma.project.findUnique({ where: { id: projectId } }), service.approvedData(projectId)]);
+  const [project, approved, lastCheck] = await Promise.all([
+    prisma.project.findUnique({ where: { id: projectId } }),
+    service.approvedData(projectId),
+    prisma.activityLog.findFirst({ where: { projectId, action: 'review.consistency' }, orderBy: { createdAt: 'desc' } }),
+  ]);
   if (!Object.keys(approved).length) return res.status(409).json({ error: 'No hay etapas aprobadas que revisar' });
 
   let parsed;
   try {
-    parsed = engine.parseJsonReply(await ai.chat(consistency.buildConsistencyMessages(project, approved), { json: true, maxTokens: 12000 }));
+    const previous = lastCheck?.detail?.issues || [];
+    parsed = engine.parseJsonReply(
+      await ai.chat(consistency.buildConsistencyMessages(project, approved, previous), { json: true, maxTokens: ai.maxOutputTokens() })
+    );
   } catch (err) {
     return handleKnownError(err, res);
   }
-  const issues = (Array.isArray(parsed?.issues) ? parsed.issues : [])
-    .map((i) => ({
-      severity: i.severity === 'error' ? 'error' : 'warning',
-      stages: Array.isArray(i.stages) ? i.stages.filter((s) => getStage(s)).map((s) => s.toUpperCase()) : [],
-      message: String(i.message || '').slice(0, 500),
-    }))
-    .filter((i) => i.message);
+  const issues = consistency.normalizeIssues(parsed);
 
   await logActivity(projectId, req.user.sub, 'review.consistency', { versionsKey: consistency.versionsKey(approved), issues });
   const { approved: _a, ...review } = await reviewData(projectId);
@@ -564,7 +574,7 @@ router.post(`${base}/documents/generate`, ownerOnly, async (req, res) => {
   try {
     bodies = await Promise.all(
       ['SPECIFICATION', 'ARCHITECTURE'].map((kind) =>
-        ai.chat(documents.buildDocumentMessages(kind, project, review.approved), { maxTokens: 24000 })
+        ai.chat(documents.buildDocumentMessages(kind, project, review.approved), { maxTokens: ai.maxOutputTokens() })
       )
     );
   } catch (err) {
@@ -574,7 +584,13 @@ router.post(`${base}/documents/generate`, ownerOnly, async (req, res) => {
   const created = await prisma.$transaction(
     ['SPECIFICATION', 'ARCHITECTURE'].map((kind, i) =>
       prisma.projectDocument.create({
-        data: { projectId, kind, content: documents.assemble(kind, bodies[i], review.approved), generatedById: req.user.sub },
+        data: {
+          projectId,
+          kind,
+          // Las sugerencias de la revisión final que no se aplicaron quedan documentadas (no bloquean)
+          content: documents.assemble(kind, bodies[i], review.approved, review.aiCheck?.issues || []),
+          generatedById: req.user.sub,
+        },
       })
     )
   );

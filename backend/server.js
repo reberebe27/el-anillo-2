@@ -18,7 +18,7 @@ const app = express();
 // reconoce la conexión como segura y las cookies `secure` funcionan.
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 
 // Las respuestas de la API dependen de la sesión: nunca se cachean en

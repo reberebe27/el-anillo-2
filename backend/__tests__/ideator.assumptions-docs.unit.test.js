@@ -90,7 +90,23 @@ describe('Documentos finales: partes determinísticas', () => {
     const doc = documents.assemble('ARCHITECTURE', 'Sin título', approved);
     expect(doc.startsWith('> **Instrucciones')).toBe(true);
     expect(doc).toMatch(/## Anexo E — Supuestos/);
-    expect(doc).not.toMatch(/Anexo F/);
+    expect(doc).not.toMatch(/Pruebas unitarias y funcionales/);
+    expect(doc).toMatch(/## Anexo F — Capacidades del sistema/);
+  });
+
+  test('la especificación incluye casos de uso y criterios de aceptación; la arquitectura, sus capacidades', () => {
+    const spec = documents.assemble('SPECIFICATION', '# X', approved);
+    expect(spec).toMatch(/## Anexo G — Casos de uso/);
+    expect(spec).toMatch(/## Anexo H — Criterios de aceptación/);
+    const arch = documents.assemble('ARCHITECTURE', '# X', approved);
+    expect(arch).toMatch(/\| Tareas de fondo \|/);
+    const open = [{ severity: 'warning', message: 'Agregar el id del tratamiento a las alertas', fixes: [{ stage: 'API', change: 'Incluir tratamiento_id' }] }];
+    const withOpen = documents.assemble('SPECIFICATION', '# X', approved, open);
+    expect(withOpen).toMatch(/## Anexo I — Observaciones abiertas[\s\S]*1\. Agregar el id del tratamiento[\s\S]*\*\*API:\*\* Incluir tratamiento_id/);
+    expect(spec).toMatch(/no dejó observaciones abiertas/);
+    const messages = documents.buildDocumentMessages('ARCHITECTURE', { name: 'P' }, approved);
+    expect(messages[0].content).toMatch(/Tareas de fondo y notificaciones/);
+    expect(documents.buildDocumentMessages('SPECIFICATION', { name: 'P' }, approved)[0].content).toMatch(/Datos de prueba/);
   });
 
   test('el prompt de los documentos pide la sección de estrategia de pruebas', () => {

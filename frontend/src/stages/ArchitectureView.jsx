@@ -5,6 +5,16 @@ import { get } from '../api';
  * Comparación y selección de arquitectura (Sprint 9): los 5 escenarios con
  * su justificación; el usuario elige y confirma.
  */
+const CAPABILITIES = {
+  files: 'Archivos',
+  backgroundJobs: 'Tareas de fondo',
+  notifications: 'Notificaciones',
+  ai: 'IA y servicios externos',
+  documents: 'Documentos y enlaces',
+  concurrency: 'Concurrencia y versiones',
+  dataProtection: 'Protección de datos',
+};
+
 export default function ArchitectureView({ data, view, onSelect, canSelect }) {
   const [scenarios, setScenarios] = useState(view?.scenarios?.length ? view.scenarios : []);
   useEffect(() => {
@@ -74,6 +84,17 @@ export default function ArchitectureView({ data, view, onSelect, canSelect }) {
           <dt>Sesión / token</dt><dd>{data.auth?.session || '—'}</dd>
           <dt>Permisos</dt><dd>{data.auth?.permissions || '—'}</dd>
           <dt>SSO</dt><dd>{data.auth?.sso || '—'}</dd>
+        </dl>
+      </section>
+      <section>
+        <h4>Capacidades del sistema</h4>
+        <dl className="stack-dl">
+          {Object.entries(CAPABILITIES).map(([k, label]) => (
+            <div key={k} style={{ display: 'contents' }}>
+              <dt>{label}</dt>
+              <dd>{data.capabilities?.[k] || <span className="err-text">Sin definir</span>}</dd>
+            </div>
+          ))}
         </dl>
       </section>
       <section>

@@ -41,6 +41,14 @@ const MVP = {
     { id: 'cb_5', category: 'INVALID_DATA', scenario: 'Fecha de sesión en el pasado', expectedBehavior: '422 con el campo inválido' },
     { id: 'cb_6', category: 'ACTION_NOT_POSSIBLE', scenario: 'Bloque ya reservado por otro estudiante', expectedBehavior: '409 y mostrar otros bloques' },
   ],
+  useCases: [
+    { id: 'uc_1', code: 'CU01', name: 'Buscar un tutor', actor: 'Estudiante', preconditions: 'Sesión iniciada', steps: ['Elige un ramo', 'Ve los tutores disponibles'], result: 'Lista de tutores del ramo', featureId: 'feat_buscar' },
+    { id: 'uc_2', code: 'CU02', name: 'Agendar una sesión', actor: 'Estudiante', preconditions: 'Tutor con bloques libres', steps: ['Elige un bloque', 'Confirma'], result: 'Sesión reservada', featureId: 'feat_agendar' },
+  ],
+  acceptanceCriteria: [
+    { id: 'ca_1', code: 'CA01', criterion: 'Buscar "Cálculo" con tutores cargados', expected: 'Aparecen solo tutores de Cálculo', featureId: 'feat_buscar' },
+    { id: 'ca_2', code: 'CA02', criterion: 'Dos estudiantes reservan el mismo bloque', expected: 'El segundo recibe 409', featureId: 'feat_agendar' },
+  ],
 };
 
 const DATABASE = {
@@ -126,6 +134,15 @@ const ARCHITECTURE_AI = {
   selectedId: 'SPA_REST',
   confirmed: true,
   auth: { identity: 'Login local + Google', session: 'JWT corto + refresh', permissions: 'Middleware por rol', sso: 'Google OAuth' },
+  capabilities: {
+    files: 'No aplica: el MVP no maneja archivos subidos por usuarios.',
+    backgroundJobs: 'Cola de trabajos en la BD con un worker que envía recordatorios 24 h antes de cada sesión, con 3 reintentos.',
+    notifications: 'Correo transaccional con un proveedor SMTP; si falla, se reintenta y se registra en el log.',
+    ai: 'No aplica: el MVP no usa IA ni otros servicios externos aparte del correo.',
+    documents: 'No aplica: no se generan PDF ni enlaces compartidos en el MVP.',
+    concurrency: 'Restricción única por bloque en la BD; una segunda reserva del mismo bloque responde 409.',
+    dataProtection: 'HTTPS, contraseñas con bcrypt, respaldo diario de la BD y borrado de la cuenta a pedido.',
+  },
   operations: {
     docker: 'Dockerfile para API', deployment: 'Azure App Service', envVars: [{ name: 'DATABASE_URL', description: 'BD' }],
     environments: ['dev', 'prod'], observability: 'Logs + App Insights',
